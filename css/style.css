@@ -166,6 +166,7 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 
 /* sheets */
 dialog { border: 0; padding: 0; margin: auto auto 0; width: 100%; max-width: 480px; max-height: calc(100dvh - env(safe-area-inset-top) - 16px); background: var(--bg); color: var(--ink); border-radius: 26px 26px 0 0; overflow-y: auto; overscroll-behavior: contain; }
+html:has(dialog[open]) { overflow: hidden; }
 dialog.tall { height: calc(100dvh - env(safe-area-inset-top) - 16px); }
 dialog[open] { animation: sheet .38s var(--ease); } dialog::backdrop { background: #0007; animation: fade .25s; }
 dialog.closing { animation: sheet .18s ease-in reverse forwards; }

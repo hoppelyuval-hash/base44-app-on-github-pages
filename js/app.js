@@ -308,7 +308,8 @@ const empty = () => h('section', { class: 'empty' }, svg(SCENE, 'class="scene" v
   h('h2', {}, 'לאן נוסעים היום?'), h('p', {}, 'מדביקים רשימת תחנות או כתובות, ומקבלים את סדר הנסיעה המהיר.'),
   S.stops.length > 0 && h('button', { class: 'btn main', onclick: () => { home = null; render(); } }, icon('nav'), `חזרה למסלול · ${count(S.stops.length, 'תחנה אחת', 'תחנות')}`),
   h('button', { class: S.stops.length ? 'btn' : 'btn main', onclick: pasteList }, icon('paste'), S.stops.length ? 'הדבקת רשימה חדשה' : 'הדבקת רשימה'), h('button', { class: 'btn', onclick: () => addSheet() }, icon('plus'), 'הוספת תחנה אחת'),
-  dayLog(dayKey()).length > 0 && h('button', { class: 'btn', onclick: summarySheet }, icon('check'), 'סיכום היום'));
+  dayLog(dayKey()).length > 0 && h('button', { class: 'btn', onclick: summarySheet }, icon('check'), 'סיכום היום'),
+  S.stops.length > 0 && h('button', { class: 'btn bad', onclick: resetSheet }, icon('loop'), 'איפוס המסלול'));
 
 function tripCard() {
   const row = (ic, small, text, fn) => h('button', { onclick: fn }, icon(ic), h('span', {}, h('small', {}, small), h('b', {}, text)), icon('more'));
@@ -478,6 +479,16 @@ function sheet(title, body, { tall } = {}) {
   document.body.append(d); d.showModal();
   return d;
 }
+// The iPhone keyboard covers the page instead of shrinking it, so open sheets are lifted above it.
+// Never focus a field while a sheet slides in: the iPhone then scrolls to where it was, off screen.
+function aboveKeyboard() {
+  const v = visualViewport, hidden = innerHeight - v.height - v.offsetTop, up = innerHeight - v.height > 120 && v.scale < 1.05;
+  for (const d of document.querySelectorAll('dialog[open]')) {
+    d.style.marginBottom = up ? `${Math.max(0, hidden)}px` : '';
+    d.style.maxHeight = up ? `${v.height - 64}px` : '';
+  }
+}
+if (window.visualViewport) for (const t of ['resize', 'scroll']) visualViewport.addEventListener(t, aboveKeyboard);
 function seg(options, value, pick) {
   const el = h('div', { class: 'seg' }, Object.entries(options).map(([k, t]) => h('button', { 'aria-pressed': String(k === value), onclick: e => { for (const b of el.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); pick(k); } }, t)));
   return el;
@@ -545,13 +556,12 @@ function pasteSheet(text = '') {
     return [area, found, extra, S.stops.length > 0 && seg({ replace: 'במקום הרשימה הקיימת', add: 'בנוסף אליה' }, mode, v => { mode = v; }), go].filter(Boolean);
   });
   refresh();
-  if (!text) $('textarea', d).focus();
 }
 
 /** Search for a bus stop or a free address; calls pick() with the choice. */
 function searchBox(pick, placeholder) {
   const list = h('ul', { class: 'results' });
-  const input = h('input', { class: 'input', type: 'search', placeholder, autocomplete: 'off', enterkeyhint: 'done', oninput: show, onkeydown: e => { if (e.key === 'Enter' && cleanLine(input.value)) { const c = /^\d{4,6}$/.test(input.value.trim()) && geo.findByCode(input.value.trim()); pick(c ? { stop: c } : { text: cleanLine(input.value) }); } } });
+  const input = h('input', { class: 'input', type: 'search', name: 'stop-search', placeholder, autocomplete: 'off', enterkeyhint: 'done', oninput: show, onkeydown: e => { if (e.key === 'Enter' && cleanLine(input.value)) { const c = /^\d{4,6}$/.test(input.value.trim()) && geo.findByCode(input.value.trim()); pick(c ? { stop: c } : { text: cleanLine(input.value) }); } } });
   function show() {
     const q = cleanLine(input.value), rows = geo.searchStops(q, mainCity());
     const row = (ic, b, small, fn) => h('li', {}, h('button', { onclick: fn }, ic, h('span', {}, h('b', {}, b), h('small', {}, small))));
@@ -568,7 +578,6 @@ function addSheet() {
     toast(`נוספה: ${r.stop?.name || r.text}`); box.input.value = ''; box.list.replaceChildren(); box.input.focus();
   }, 'כתובת, שם תחנה או מספר תחנה');
   sheet('הוספת תחנות', close => [box.input, h('button', { class: 'btn', onclick: async () => { await close(); pasteList(); } }, icon('paste'), 'הדבקת רשימה שלמה'), box.list], { tall: true });
-  box.input.focus();
 }
 
 function pointSheet(which) {
@@ -667,11 +676,27 @@ function stopSheet(s) {
   });
 }
 
+/** Start the same list over, or delete it. Both can be undone. */
+function resetSheet() {
+  const run = async (close, change, msg) => {
+    const old = JSON.stringify(S);
+    change(); S.driving = false; unorder(); home = null;
+    await close(); save(); render(); scrollTo(0, 0);
+    toast(msg, 'ביטול', () => { S = JSON.parse(old); save(); render(); });
+  };
+  sheet('איפוס המסלול', close => [
+    h('button', { class: 'btn', onclick: () => run(close, () => S.stops.forEach(s => { if (s.status === 'done' || s.status === 'skipped') { s.status = 'todo'; unlog(s); } }), 'הסימונים נוקו') }, icon('loop'), 'להתחיל מחדש עם אותן תחנות'),
+    h('p', { class: 'hint' }, 'מוחק את כל סימוני הביצוע של היום מהמסלול ומסיכום היום. התחנות נשארות.'),
+    h('button', { class: 'btn bad', onclick: () => run(close, () => { S.stops = []; }, 'המסלול נמחק') }, icon('trash'), 'למחוק את המסלול'),
+    h('p', { class: 'hint' }, 'מוחק את כל התחנות. סיכום היום והמסלולים השמורים נשארים.')]);
+}
+
 function shareSheet() {
   sheet('עוד אפשרויות', close => [
     h('button', { class: 'btn', onclick: async () => { await close(); summarySheet(); } }, icon('check'), 'סיכום יום'),
     h('button', { class: 'btn', onclick: async () => { const t = today().map((s, i) => `${i + 1}. ${[s.name, s.addr !== s.name && s.addr, s.city && !s.name.includes(s.city) && s.city].filter(Boolean).join(', ')}`).join('\n'); try { await navigator.clipboard.writeText(t); toast('הרשימה הועתקה'); } catch { toast('ההעתקה לא הצליחה'); } close(); } }, icon('paste'), 'העתקת הרשימה המסודרת'),
     todo().length > 0 && h('button', { class: 'btn', onclick: async () => { await close(); order(); } }, icon('loop'), 'סידור מחדש'),
+    h('button', { class: 'btn', onclick: async () => { await close(); resetSheet(); } }, icon('trash'), 'איפוס המסלול'),
     todo().some(located) && h('p', { class: 'hint' }, 'כל המסלול ב-Google Maps. אפשר עד 10 תחנות בכל קישור:'),
     ...googleParts(todo().filter(located)).map(p => h('a', { class: 'btn', href: p.url, target: '_blank', rel: 'noopener' }, p.from === p.to ? `תחנה ${p.from}` : `תחנות ${p.from} עד ${p.to}`)),
   ].filter(Boolean));
