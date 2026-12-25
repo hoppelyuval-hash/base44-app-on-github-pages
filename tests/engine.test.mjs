@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { parseList } from '../js/parse.js';
-import { solve, solveWithin, pathCost } from '../js/optimize.js';
+import { solve, solveWithin, pathCost, serveOnTheWay } from '../js/optimize.js';
 import * as geo from '../js/geo.js';
 import { navLinks, googleParts } from '../js/links.js';
 
@@ -77,4 +77,14 @@ test('deadline: everything fits, nothing fits, large list', () => {
   assert.deepEqual(solveWithin(c, o => o.length <= 1, { start: 0 }).order, [0]);
   const t = Date.now(), r = solveWithin(c, o => pathCost(o, c) <= 250, { start: 0, end: 1 });
   assert.ok(pathCost(r.order, c) <= 250 && r.order.at(-1) === 1 && r.left.length > 0); assert.ok(Date.now() - t < 3000, 'took ' + (Date.now() - t));
+});
+
+test('serves a stop on the first pass instead of coming back to it', () => {
+  // A divided road: 1 and 2 are passed on the way down to 3, then the route returns up past 4 and turns round again to 5
+  const at = [0, 10, 20, 30, 80, 125], n = 120; // positions along a loop of 120 seconds
+  const cost = at.map(a => at.map(b => (((b % n) - (a % n)) + n) % n));
+  const order = serveOnTheWay([0, 3, 4, 1, 2, 5], cost, { start: 0 });
+  assert.ok(order.indexOf(1) < order.indexOf(3) && order.indexOf(2) < order.indexOf(3));
+  assert.deepEqual([...order].sort(), [0, 1, 2, 3, 4, 5]);
+  assert.ok(pathCost(order, cost) <= pathCost([0, 3, 4, 1, 2, 5], cost) + 5);
 });

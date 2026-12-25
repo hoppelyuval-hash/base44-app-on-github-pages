@@ -6,66 +6,88 @@ export function pathCost(order, cost) {
   return t;
 }
 
+const NONE = -1; // stands for "no fixed first / last point"
+
+/** Improves an order in place. The first and last items stay put; NONE there means a free end. */
+function improve(p, cost, deadline) {
+  const m = p.length, C = (a, b) => a < 0 || b < 0 ? 0 : cost[a][b], F = new Float64Array(m), B = new Float64Array(m);
+  // Running totals forwards and backwards, so each change is priced without re-adding the whole route
+  const sums = () => { for (let k = 1; k < m; k++) { F[k] = F[k - 1] + C(p[k - 1], p[k]); B[k] = B[k - 1] + C(p[k], p[k - 1]); } };
+  sums();
+  for (let again = true; again && Date.now() < deadline;) {
+    again = false;
+    // Reverse a section
+    for (let i = 1; i < m - 2; i++) for (let j = i + 1; j < m - 1; j++) {
+      const d = C(p[i - 1], p[j]) + C(p[i], p[j + 1]) + B[j] - B[i] - C(p[i - 1], p[i]) - C(p[j], p[j + 1]) - F[j] + F[i];
+      if (d < -1e-6) { for (let a = i, b = j; a < b; a++, b--) [p[a], p[b]] = [p[b], p[a]]; sums(); again = true; }
+    }
+    // Move a run of stops elsewhere, in either direction
+    for (let len = 1; len <= 8; len++) for (let i = 1; i + len < m; i++) {
+      const e = i + len - 1, gain = C(p[i - 1], p[i]) + C(p[e], p[e + 1]) - C(p[i - 1], p[e + 1]), turn = B[e] - B[i] - F[e] + F[i];
+      let best = -1e-6, at = -1, flip = false;
+      for (let q = 0; q < m - 1; q++) {
+        if (q >= i - 1 && q <= e) continue;
+        const base = -C(p[q], p[q + 1]) - gain, d = base + C(p[q], p[i]) + C(p[e], p[q + 1]), r = base + turn + C(p[q], p[e]) + C(p[i], p[q + 1]);
+        if (d < best) { best = d; at = q; flip = false; }
+        if (r < best) { best = r; at = q; flip = true; }
+      }
+      if (at < 0) continue;
+      const run = p.splice(i, len); if (flip) run.reverse();
+      p.splice(at < i ? at + 1 : at + 1 - len, 0, ...run); sums(); again = true;
+    }
+  }
+  return F[m - 1];
+}
+
+/** Serves a stop the first time the route drives past it, when that costs no real extra driving. */
+export function serveOnTheWay(order, cost, { start = null, end = null, slack = 5 } = {}) {
+  const p = [start ?? NONE, ...order.filter(i => i !== start && i !== end), end ?? NONE], C = (a, b) => a < 0 || b < 0 ? 0 : cost[a][b];
+  let spare = Math.max(slack, pathCost(order, cost) * .01); // small extras must not add up
+  for (let k = 2; k < p.length - 1; k++) {
+    const x = p[k], gain = C(p[k - 1], x) + C(x, p[k + 1]) - C(p[k - 1], p[k + 1]);
+    for (let q = start == null ? 1 : 0; q < k - 1; q++) {
+      const d = C(p[q], x) + C(x, p[q + 1]) - C(p[q], p[q + 1]);
+      // It must be on the way there too, not only cheap overall
+      if (d > slack || d - gain > Math.min(slack, spare)) continue;
+      p.splice(k, 1); p.splice(q + 1, 0, x); spare -= Math.max(0, d - gain);
+      break;
+    }
+  }
+  return p.filter(i => i !== NONE);
+}
+
 /** start / end: index that must be first / last, or null when free. */
-export function solve(cost, { start = null, end = null, budgetMs = 500, seed = 7 } = {}) {
+export function solve(cost, { start = null, end = null, budgetMs = cost.length > 25 ? 1500 : 400, seed = 7 } = {}) {
   const n = cost.length;
   if (n <= 1) return [...Array(n).keys()];
-  const free = [...Array(n).keys()].filter(i => i !== start && i !== end);
-  const wrap = mid => [...(start != null ? [start] : []), ...mid, ...(end != null ? [end] : [])];
-  const score = mid => pathCost(wrap(mid), cost);
+  const free = [...Array(n).keys()].filter(i => i !== start && i !== end), began = Date.now(), deadline = began + budgetMs;
+  if (!free.length) return [start, end].filter(i => i != null);
   let rnd = seed;
   const rand = k => { rnd = (rnd * 1103515245 + 12345) & 0x7fffffff; return Math.floor((rnd / 0x7fffffff) * k) % k; };
-
   const nearest = first => {
-    const left = new Set(free), out = [];
-    let at = start;
-    if (first != null) { out.push(first); left.delete(first); at = first; }
+    const left = new Set(free), out = [start ?? NONE];
+    let at = first ?? start;
+    if (first != null) { out.push(first); left.delete(first); }
     while (left.size) {
       let best = null;
       for (const j of left) if (best == null || cost[at][j] < cost[at][best]) best = j;
       out.push(best); left.delete(best); at = best;
     }
-    return out;
+    return [...out, end ?? NONE];
   };
-
-  const improve = mid => {
-    let best = score(mid), again = true;
-    while (again) {
-      again = false;
-      // Move a run of 1-3 stops elsewhere, in either direction
-      for (let len = 1; len <= 3 && !again; len++)
-        for (let i = 0; i + len <= mid.length && !again; i++) {
-          const run = mid.slice(i, i + len), rest = [...mid.slice(0, i), ...mid.slice(i + len)];
-          for (let j = 0; j <= rest.length && !again; j++)
-            for (const r of len > 1 ? [run, [...run].reverse()] : [run]) {
-              const cand = [...rest.slice(0, j), ...r, ...rest.slice(j)], s = score(cand);
-              if (s < best - 1e-6) { mid = cand; best = s; again = true; break; }
-            }
-        }
-      // Reverse a section
-      for (let i = 0; i < mid.length - 1 && !again; i++)
-        for (let j = i + 1; j < mid.length && !again; j++) {
-          const cand = [...mid.slice(0, i), ...mid.slice(i, j + 1).reverse(), ...mid.slice(j + 1)], s = score(cand);
-          if (s < best - 1e-6) { mid = cand; best = s; again = true; }
-        }
-      if (Date.now() > deadline) break;
-    }
-    return [mid, best];
-  };
-
-  const deadline = Date.now() + budgetMs;
   let best = null, bestScore = Infinity;
-  const consider = mid => { const [m, s] = improve(mid); if (s < bestScore) { best = m; bestScore = s; } };
+  const consider = p => { const s = improve(p, cost, deadline); if (s < bestScore - 1e-6) { best = p; bestScore = s; } };
   if (start != null) consider(nearest(null));
-  else for (const f of free) { consider(nearest(f)); if (Date.now() > deadline) break; }
+  else for (const f of free) { consider(nearest(f)); if (Date.now() > began + budgetMs / 3) break; }
 
-  // Shake the best answer and re-improve until time runs out
-  for (let k = 0; best.length > 3 && k < 400 && Date.now() < deadline; k++) {
-    const cuts = [rand(best.length + 1), rand(best.length + 1), rand(best.length + 1)].sort((a, b) => a - b);
-    const [a, b, c] = cuts;
+  // Shake a part of the best answer and re-improve until time runs out
+  for (let k = 0; free.length > 3 && k < 300 * free.length && Date.now() < deadline; k++) {
+    const span = Math.min(free.length, 30), from = 1 + rand(free.length - span + 1);
+    const [a, b, c] = [rand(span + 1), rand(span + 1), rand(span + 1)].sort((x, y) => x - y).map(x => x + from);
+    if (a === b || b === c) continue;
     consider([...best.slice(0, a), ...best.slice(b, c), ...best.slice(a, b), ...best.slice(c)]);
   }
-  return wrap(best);
+  return best.filter(i => i !== NONE);
 }
 
 /**

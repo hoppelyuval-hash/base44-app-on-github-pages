@@ -1,5 +1,5 @@
 import { parseList, cleanLine } from './parse.js';
-import { solve, solveWithin } from './optimize.js';
+import { solve, solveWithin, serveOnTheWay } from './optimize.js';
 import * as geo from './geo.js';
 import { navLinks, googleParts } from './links.js';
 import { measureDay, learnedMinutes, verdict } from './pace.js';
@@ -177,9 +177,9 @@ async function order() {
     step('מחפש את הסדר המהיר', 88);
     await new Promise(r => setTimeout(r, 60));
     const ends = { start: start ? 0 : null, end: end ? pts.length - 1 : null }, limit = deadlineMs(), mins = stopMin(), stopAt = i => ok[i - off];
-    let seq, left = [];
+    let seq, left = [], fitsAll = () => true;
     if (limit) {
-      const fits = o => { // a minute is kept spare for rounding
+      const fits = fitsAll = o => { // a minute is kept spare for rounding
         let t = departMs() + 60000;
         o.forEach((i, k) => { if (k) t += driveMs(cost[o[k - 1]][i], t); if (stopAt(i)) t += mins * 60000; });
         return t <= limit;
@@ -187,6 +187,8 @@ async function order() {
       const best = solveWithin(cost, fits, { ...ends, must: ok.flatMap((s, i) => s.pin ? [i + off] : []) });
       seq = best.order; left = best.left.map(stopAt);
     } else seq = solve(cost, ends);
+    const onWay = serveOnTheWay(seq, cost, ends);
+    if (fitsAll(onWay)) seq = onWay;
     if (limit && left.length === ok.length) { toast(`אי אפשר להספיק אף תחנה עד ${S.settings.until}`); return; }
     left.forEach(s => { s.status = 'later'; s.leg = null; });
     const sorted = seq.map(stopAt).filter(Boolean);
