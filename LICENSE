@@ -1,0 +1,20 @@
+Copyright (c) 2026 hoppelyuval-hash. All rights reserved.
+
+This project is published for viewing only. No permission is given to copy,
+modify, distribute, sell or otherwise use its code or design, in whole or in
+part, without prior written permission from the copyright owner.
+
+This notice does not cover third-party material, which stays under its own terms:
+- Leaflet (vendor/): see vendor/leaflet-LICENSE.txt
+- Rubik font (fonts/): see fonts/rubik-LICENSE.txt
+- Bus stop data (data/stops.json): Israel Ministry of Transport, public GTFS data
+- Maps and addresses: (c) OpenStreetMap contributors
+
+----
+
+© 2026 hoppelyuval-hash. כל הזכויות שמורות.
+
+הפרויקט מפורסם לצפייה בלבד. אין להעתיק, לשנות, להפיץ, למכור או להשתמש בקוד
+או בעיצוב, כולם או חלקם, בלי אישור מראש ובכתב מבעל הזכויות.
+
+ההודעה לא חלה על חומרים של צד שלישי המפורטים למעלה, שנשארים תחת התנאים שלהם.
