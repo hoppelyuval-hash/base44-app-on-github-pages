@@ -1,5 +1,5 @@
 // Keeps the app opening without reception, and quickly when reception is weak. New versions are picked up whenever there is a good connection.
-const CACHE = 'zariz-v12';
+const CACHE = 'zariz-v13';
 const SHELL = ['./', 'css/style.css', 'js/app.js', 'js/parse.js', 'js/optimize.js', 'js/geo.js', 'js/streets.js', 'js/links.js', 'js/pace.js', 'vendor/leaflet.js', 'vendor/leaflet.css',
   'fonts/rubik-hebrew-wght-normal.woff2', 'fonts/rubik-latin-wght-normal.woff2', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'data/stops.json'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
