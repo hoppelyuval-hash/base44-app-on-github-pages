@@ -1,5 +1,5 @@
 import { parseList, cleanLine } from './parse.js';
-import { solve, solveWithin, solveSome, planWalks, serveOnTheWay } from './optimize.js';
+import { solve, solveWithin, planWalks, serveOnTheWay } from './optimize.js';
 import * as geo from './geo.js';
 import { NEAR, LEAST, walkSec, metres, crossingCheck } from './streets.js';
 import { navLinks, googleParts } from './links.js';
@@ -55,7 +55,12 @@ const fresh = () => ({
   settings: { city: '', nav: 'waze', service: 2, theme: 'auto', depart: '', until: '', side: true, cross: 'save', mode: 'full', auto: true },
 });
 let S = (() => {
-  try { const d = JSON.parse(localStorage.getItem(KEY)), f = fresh(); return d ? { ...f, ...d, settings: { ...f.settings, ...d.settings } } : f; }
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY)), f = fresh(), s = d ? { ...f, ...d, settings: { ...f.settings, ...d.settings } } : f;
+    // A damaged list must not leave the app stuck on a blank screen
+    for (const k in f) if (Array.isArray(f[k]) && !Array.isArray(s[k])) s[k] = f[k];
+    return s;
+  }
   catch { return fresh(); }
 })();
 function save() {
@@ -357,9 +362,12 @@ function render() {
     kids.push(dock());
   }
   app.replaceChildren(...kids);
-  if (work) step(work.label, work.pct);
+  // While the order is being worked out only the progress bar is live: anything changed now would be overwritten
+  // (set either way, because the map element is kept from one drawing to the next)
+  for (const el of app.children) el.inert = !!work && !el.matches('.dock');
+  if (work && $('.working')) step(work.label, work.pct);
   const open = $('.drive'); open?.remove();
-  if (S.driving && n) { const v = driveView(); if (!open) v.classList.add('enter'); document.body.append(v); }
+  if (S.driving && n) { const v = driveView(); if (!open) v.classList.add('enter'); for (const el of $('.drive-in', v).children) el.inert = !!work && !el.matches('.top'); document.body.append(v); }
   scrollTo(0, y);
   drawMap();
 }

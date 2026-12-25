@@ -1,5 +1,5 @@
 // Keeps the app opening without reception. New versions are picked up whenever there is a connection.
-const CACHE = 'zariz-v9';
+const CACHE = 'zariz-v10';
 const SHELL = ['./', 'css/style.css', 'js/app.js', 'js/parse.js', 'js/optimize.js', 'js/geo.js', 'js/streets.js', 'js/links.js', 'js/pace.js', 'vendor/leaflet.js', 'vendor/leaflet.css',
   'fonts/rubik-hebrew-wght-normal.woff2', 'fonts/rubik-latin-wght-normal.woff2', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'data/stops.json'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));

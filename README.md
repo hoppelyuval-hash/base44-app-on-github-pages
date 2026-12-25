@@ -17,7 +17,7 @@
 | `js/links.js` | קישורי ניווט |
 | `data/stops.json` | תחנות האוטובוס בישראל |
 
-בדיקות: `node --test tests/engine.test.mjs`
+בדיקות: `node --test tests/*.mjs`
 
 עדכון התחנות: מורידים את `stops.txt` מקובץ ה-GTFS של משרד התחבורה ומריצים `python3 tools/build-stops.py stops.txt YYYY-MM-DD data/stops.json`. אחרי עדכון מעלים את מספר הגרסה ב-`sw.js`.
 
