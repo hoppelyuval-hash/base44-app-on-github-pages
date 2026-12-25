@@ -14,7 +14,11 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; background: var(--bg); color: var(--ink); overscroll-behavior-y: none; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); overscroll-behavior-y: none; touch-action: pan-x pan-y; }
+/* behaves like an app: no zoom, no text selection or link previews outside text fields */
+body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+input, textarea { user-select: text; -webkit-user-select: text; }
+img, a { -webkit-user-drag: none; }
 body { font: 400 16px/1.4 Rubik, system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
 h1, h2, h3, p { margin: 0; }
 button, input, textarea, select { font: inherit; color: inherit; }
@@ -29,6 +33,7 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 /* header */
 .top { display: flex; align-items: center; gap: 4px; margin-bottom: 14px; }
 .brand { display: flex; align-items: center; gap: 10px; margin-inline-end: auto; font-size: 26px; font-weight: 800; letter-spacing: -.5px; }
+.brand button { display: flex; align-items: center; gap: 10px; min-height: 44px; font: inherit; letter-spacing: inherit; } .brand button:active { opacity: .6; }
 .brand img { width: 36px; height: 36px; border-radius: 10px; }
 .icon-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; }
 .icon-btn:active { background: var(--fill); }

@@ -267,14 +267,18 @@ function drawMap() {
   fit();
 }
 
+// The home screen stays up until its list changes, so pasting or loading a route leaves it
+let home = null;
+const listSig = () => S.stops.map(s => s.id).join();
+
 function render() {
   applyTheme();
   const app = $('#app'), y = scrollY, n = S.stops.length, plan = S.ordered && !work ? schedule() : null;
   const kids = [h('header', { class: 'top' },
-    h('h1', { class: 'brand' }, h('img', { src: 'icons/icon-192.png', alt: '' }), 'זריז'),
+    h('h1', { class: 'brand' }, h('button', { 'aria-label': 'זריז, מסך הבית', onclick: () => { if (work) return; home = listSig(); render(); scrollTo(0, 0); } }, h('img', { src: 'icons/icon-192.png', alt: '' }), 'זריז')),
     h('button', { class: 'icon-btn', 'aria-label': 'מסלולים שמורים', onclick: savedSheet }, icon('star')),
     h('button', { class: 'icon-btn', 'aria-label': 'הגדרות', onclick: settingsSheet }, icon('gear')))];
-  if (!n) kids.push(empty());
+  if (!n || (home === listSig() && !work)) kids.push(empty());
   else {
     if (S.ordered && S.route) {
       kids.push(mapWrap);
@@ -302,7 +306,8 @@ const SCENE = `<path d="M0 118h320" stroke="var(--night)" stroke-width="34"/><pa
 <g class="bob"><g transform="translate(118 78) scale(1.8)">${CAR}</g></g>`;
 const empty = () => h('section', { class: 'empty' }, svg(SCENE, 'class="scene" viewBox="0 0 320 140"'),
   h('h2', {}, 'לאן נוסעים היום?'), h('p', {}, 'מדביקים רשימת תחנות או כתובות, ומקבלים את סדר הנסיעה המהיר.'),
-  h('button', { class: 'btn main', onclick: pasteList }, icon('paste'), 'הדבקת רשימה'), h('button', { class: 'btn', onclick: () => addSheet() }, icon('plus'), 'הוספת תחנה אחת'),
+  S.stops.length > 0 && h('button', { class: 'btn main', onclick: () => { home = null; render(); } }, icon('nav'), `חזרה למסלול · ${count(S.stops.length, 'תחנה אחת', 'תחנות')}`),
+  h('button', { class: S.stops.length ? 'btn' : 'btn main', onclick: pasteList }, icon('paste'), S.stops.length ? 'הדבקת רשימה חדשה' : 'הדבקת רשימה'), h('button', { class: 'btn', onclick: () => addSheet() }, icon('plus'), 'הוספת תחנה אחת'),
   dayLog(dayKey()).length > 0 && h('button', { class: 'btn', onclick: summarySheet }, icon('check'), 'סיכום היום'));
 
 function tripCard() {
@@ -748,6 +753,8 @@ geo.loadStops().catch(() => {});
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.ordered && !work && !$('dialog[open]') && !$('.dragging')) render(); });
 // Keeps the finish time current while the drive screen is open
 setInterval(() => { if (!document.hidden && S.driving && todo().length && !work && !$('dialog[open]')) render(); }, 60000);
+// iPhones ignore the no-zoom setting in some cases, so the pinch itself is cancelled too. The map has its own zoom.
+for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, e => e.preventDefault(), { passive: false });
 addEventListener('load', drawMap);
 navigator.storage?.persist?.().catch?.(() => {});
 if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
