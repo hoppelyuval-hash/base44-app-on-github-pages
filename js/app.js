@@ -49,7 +49,7 @@ const KEY = 'zariz_v1';
 const fresh = () => ({
   stops: [], ordered: false, route: null, driving: false,
   start: { mode: 'gps' }, end: { mode: 'any' }, saved: [], log: [],
-  settings: { city: '', nav: 'waze', service: 2, theme: 'auto', depart: '', until: '', side: true },
+  settings: { city: '', nav: 'waze', service: 2, theme: 'auto', depart: '', until: '', side: true, mode: 'full' },
 });
 let S = (() => {
   try { const d = JSON.parse(localStorage.getItem(KEY)), f = fresh(); return d ? { ...f, ...d, settings: { ...f.settings, ...d.settings } } : f; }
@@ -380,6 +380,7 @@ function driveView() {
     return h('main', { class: 'drive' }, h('div', { class: 'drive-in' }, top, h('div', { class: 'finish' }, h('div', { class: 'tick' }, icon('check')), h('h2', {}, 'סיימת!'),
       h('p', {}, done === 1 ? 'תחנה אחת בוצעה' : `${done} תחנות בוצעו`, skipped ? (skipped === 1 ? ', אחת דולגה' : `, ${skipped} דולגו`) : ''), rest > 0 && h('p', {}, `${count(rest, 'תחנה אחת נשארה', 'תחנות נשארו')} ליום אחר`), h('button', { class: 'btn main', style: 'margin-bottom:10px', onclick: summarySheet }, 'סיכום יום'), skipped > 0 && h('button', { class: 'btn', style: 'margin-bottom:10px', onclick: () => { S.stops.forEach(x => { if (x.status === 'skipped') { x.status = 'todo'; unlog(x); } }); save(); render(); } }, 'חזרה לתחנות שדולגו'), h('button', { class: 'btn', onclick: leave }, 'חזרה לרשימה'))));
   }
+  if (S.settings.mode === 'full') return fullView(top, track);
   const mark = status => {
     if (card.classList.contains('leave')) return;
     card.classList.add('leave');
@@ -399,8 +400,33 @@ function driveView() {
   return h('main', { class: 'drive' }, h('div', { class: 'drive-in' }, top, track, card,
     h('div', { class: 'row act' }, h('button', { class: 'btn go', onclick: () => mark('done') }, icon('check'), 'בוצע'), h('button', { class: 'btn', onclick: () => mark('skipped') }, 'דילוג')),
     h('section', { class: 'after' }, h('h3', { class: 'num' }, left.length > 1 ? `בהמשך · סיום משוער ${clock(plan.finish)}` : 'זו התחנה האחרונה'), late && h('p', { class: 'memo' }, `בקצב הזה הסיום יוצא אחרי ${S.settings.until}. סידור מכאן יתאים את הרשימה לזמן שנשאר.`),
-      h('ol', {}, left.slice(1, 4).map(x => h('li', {}, h('span', { class: 'badge num' }, S.stops.indexOf(x) + 1), h('span', {}, x.name || x.addr)))))));
+      h('ol', {}, left.slice(1, 4).map(x => h('li', {}, h('span', { class: 'badge num' }, S.stops.indexOf(x) + 1), h('span', {}, x.name || x.addr))))),
+    modeSwitch('full', 'מעבר למסלול שלם ב-Google Maps')));
 }
+const modeSwitch = (mode, text) => h('button', { class: 'text-btn switch', onclick: () => { S.settings.mode = mode; save(); render(); } }, text);
+
+/** Whole route in Google Maps, up to 10 stops at a time, with a list to tick off on the way. */
+function fullView(top, track) {
+  const all = today(), size = 10, first = Math.floor(all.findIndex(s => s.status === 'todo') / size) * size, part = all.slice(first, first + size), open = part.filter(s => s.status === 'todo');
+  const link = googleParts(open.filter(located), size)[0], last = first + part.length, plan = schedule();
+  const set = (stops, status) => {
+    stops.forEach(s => { s.status = status; status === 'todo' ? unlog(s) : logStop(s); });
+    save(); render();
+  };
+  const close = status => { set(open, status); toast(status === 'done' ? 'סומנו כבוצעו' : 'התחנות שנשארו דולגו', 'ביטול', () => set(open, 'todo')); };
+  const over = S.settings.until && (deadlineMs() ? plan.finish > deadlineMs() + 60000 : true);
+  return h('main', { class: 'drive' }, h('div', { class: 'drive-in' }, top, track,
+    h('section', { class: 'now' }, h('h2', { class: 'num', style: 'margin-top:0' }, all.length <= size ? 'המסלול שלך' : `תחנות ${first + 1} עד ${last}`),
+      h('p', { class: 'addr num' }, `${count(open.length, 'נשארה תחנה אחת', 'תחנות לביצוע')} · ${all.length <= size ? 'סיום משוער' : 'כל המסלול עד'} ${clock(plan.finish)}`),
+      over && h('p', { class: 'memo' }, `בקצב הזה הסיום יוצא אחרי ${S.settings.until}`),
+      link && h('a', { class: 'btn main', href: link.url, target: '_blank', rel: 'noopener' }, icon('nav'), 'פתיחה ב-Google Maps')),
+    h('ol', { class: 'ticks' }, part.map((s, i) => h('li', {}, h('button', { class: 'tick-row ' + s.status, 'aria-pressed': String(s.status === 'done'), onclick: () => set([s], s.status === 'todo' ? 'done' : 'todo') },
+      h('span', { class: 'badge num' }, first + i + 1), h('span', { class: 'txt' }, h('b', {}, s.name || s.addr), h('small', {}, s.status === 'skipped' ? 'דולגה' : !located(s) ? 'לא נמצאה במפה, ולכן לא במסלול' : sideText(s) || s.addr)), h('span', { class: 'box' }, s.status === 'done' && icon('check')))))),
+    h('div', { class: 'row act' }, h('button', { class: 'btn go', onclick: () => close('done') }, icon('check'), 'הכול בוצע'), h('button', { class: 'btn', onclick: () => close('skipped') }, 'דילוג על השאר')),
+    last < all.length && h('p', { class: 'hint', style: 'margin-top:12px' }, `אחרי שתסמן את כולן ייפתחו התחנות הבאות (${all.length - last}).`),
+    modeSwitch('single', 'מעבר לניווט תחנה אחר תחנה')));
+}
+const sideText = s => { const a = !s.approx && s.leg?.arrive; return a ? `כיוון ${a.heading}${a.side ? `, בצד ${a.side === 'right' ? 'ימין' : 'שמאל'}` : ''}` : ''; };
 
 /* ---------- sheets ---------- */
 function sheet(title, body, { tall } = {}) {
@@ -647,7 +673,8 @@ function settingsSheet() {
   sheet('הגדרות', () => {
     const mins = h('b', { class: 'num' }), show = () => { mins.textContent = `${S.settings.service} דק׳`; }; show();
     const add = d => () => { set('service', Math.max(0, Math.min(60, S.settings.service + d))); show(); };
-    return [h('div', { class: 'field' }, h('span', {}, 'אפליקציית ניווט'), seg({ waze: 'Waze', google: 'Google', apple: 'Apple' }, S.settings.nav, v => set('nav', v))),
+    return [h('div', { class: 'field' }, h('span', {}, 'איך נוסעים'), seg({ full: 'מסלול שלם בגוגל', single: 'תחנה אחר תחנה' }, S.settings.mode, v => set('mode', v))),
+      h('div', { class: 'field' }, h('span', {}, 'אפליקציה לניווט תחנה אחר תחנה'), seg({ waze: 'Waze', google: 'Google', apple: 'Apple' }, S.settings.nav, v => set('nav', v))),
       h('div', { class: 'setting' }, h('span', {}, 'זמן בכל תחנה'), h('div', { class: 'stepper' }, h('button', { onclick: add(-1), 'aria-label': 'פחות' }, '−'), mins, h('button', { onclick: add(1), 'aria-label': 'יותר' }, '+'))),
       h('div', { class: 'field' }, h('span', {}, 'להגיע מהצד של הכביש שבו נמצאת התחנה'), seg({ on: 'כן', off: 'לא משנה' }, S.settings.side ? 'on' : 'off', v => { unorder(); set('side', v === 'on'); })),
       h('div', { class: 'field' }, h('span', {}, 'עיר קבועה, לכתובות בלי עיר'), cityInput(S.settings.city, e => { S.settings.city = cleanLine(e.target.value); save(); })),
