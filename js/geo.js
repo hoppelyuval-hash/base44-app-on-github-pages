@@ -101,6 +101,14 @@ async function nominatim(params) {
   });
 }
 
+/** The street next to a point, with its map details and shape. */
+export const reverseStreet = p => polite(async () => {
+  const q = new URLSearchParams({ format: 'jsonv2', lat: p.lat, lon: p.lng, zoom: 17, layer: 'address', extratags: 1, polygon_geojson: 1, 'accept-language': 'he' });
+  const r = await fetch('https://nominatim.openstreetmap.org/reverse?' + q, { signal: AbortSignal.timeout(9000) });
+  if (!r.ok) throw new Error('street check ' + r.status);
+  return r.json();
+});
+
 /** Returns {lat,lng,approx,city} or null. Throws only when the service could not be reached. */
 export async function geocode(text, fallbackCity) {
   const { street, city } = splitAddress(text, fallbackCity);

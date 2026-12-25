@@ -84,6 +84,7 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 .stop .body { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 66px; padding: 8px 0; text-align: start; }
 .badge { position: relative; flex: none; width: 37px; height: 37px; border-radius: 11px; display: grid; place-items: center; background: var(--ink); color: var(--bg); font-weight: 700; box-shadow: 0 0 0 5px var(--bg); }
 .stop.done .badge { background: var(--go); color: var(--bg); } .stop.skipped .badge { background: var(--fill); color: var(--soft); }
+.stop.on-foot .badge { background: var(--card); color: var(--sign); border: 2px dashed var(--sign); } .refuse { margin: 2px 0 8px; }
 .stop.lost .badge { background: var(--bad); color: var(--bg); }
 .stop .txt { flex: 1; min-width: 0; }
 .stop .txt b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

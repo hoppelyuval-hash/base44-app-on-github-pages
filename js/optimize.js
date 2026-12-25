@@ -90,6 +90,49 @@ export function solve(cost, { start = null, end = null, budgetMs = cost.length >
   return best.filter(i => i !== NONE);
 }
 
+/** Orders only the given points; returns their original numbers. */
+export function solveSome(idx, cost, { start = null, end = null, ...rest } = {}, how = solve) {
+  const at = i => i == null ? null : idx.indexOf(i);
+  return how(idx.map(a => idx.map(b => cost[a][b])), { start: at(start), end: at(end), ...rest }).map(i => idx[i]);
+}
+
+/**
+ * Finds stops worth reaching on foot from a parked car. `pairs` holds {park, foot, sec}, `value(sec)` turns
+ * empty-road seconds into expected ones, and `allowed(pair)` is asked only about pairs that save enough.
+ * Returns the chosen pairs and the order of the stops that are still driven to.
+ */
+export async function planWalks(order, cost, { start = null, end = null, pairs, allowed, value = s => s, least = 60 }) {
+  const tidy = o => {
+    const p = [start ?? NONE, ...o.filter(i => i !== start && i !== end), end ?? NONE];
+    improve(p, cost, Date.now() + 150);
+    const r = p.filter(i => i !== NONE); return pathCost(r, cost) < pathCost(o, cost) ? r : o;
+  };
+  const chosen = [], busy = new Set();
+  let now = tidy(order), open = pairs.slice();
+  while (open.length) {
+    let best = null;
+    for (const p of open) {
+      const o = tidy(now.filter(i => i !== p.foot)), gain = value(pathCost(now, cost) - pathCost(o, cost)) - p.sec;
+      if (gain >= least && (!best || gain > best.gain)) best = { p, o, gain };
+    }
+    if (!best) break;
+    const { park, foot } = best.p, same = p => (p.park === park && p.foot === foot) || (p.park === foot && p.foot === park);
+    if (await allowed(best.p)) { chosen.push(best.p); busy.add(park).add(foot); now = best.o; open = open.filter(p => !busy.has(p.park) && !busy.has(p.foot)); }
+    else open = open.filter(p => !same(p));
+  }
+  if (!chosen.length) return { chosen, order };
+  const full = solveSome(now, cost, { start, end });
+  if (pathCost(full, cost) < pathCost(now, cost) - 1e-6) now = full;
+  // A walk must still be worth it in the final order
+  for (const p of [...chosen]) {
+    let back = null;
+    for (let k = start == null ? 0 : 1; k <= now.length - (end == null ? 0 : 1); k++) { const o = [...now.slice(0, k), p.foot, ...now.slice(k)]; if (!back || pathCost(o, cost) < pathCost(back, cost)) back = o; }
+    back = tidy(back);
+    if (value(pathCost(back, cost) - pathCost(now, cost)) - p.sec < least) { now = back; chosen.splice(chosen.indexOf(p), 1); }
+  }
+  return { chosen, order: chosen.length ? now : order };
+}
+
 /**
  * Picks as many stops as possible that still satisfy `fits(order)`, and orders them.
  * `must` holds stops that are always included. Returns {order, left}.
