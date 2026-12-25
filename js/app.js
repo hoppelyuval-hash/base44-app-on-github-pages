@@ -2,6 +2,7 @@ import { parseList, cleanLine } from './parse.js';
 import { solve, solveWithin } from './optimize.js';
 import * as geo from './geo.js';
 import { navLinks, googleParts } from './links.js';
+import { measureDay, learnedMinutes, verdict } from './pace.js';
 
 /* ---------- small helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -48,8 +49,8 @@ function toast(msg, action, fn) {
 const KEY = 'zariz_v1';
 const fresh = () => ({
   stops: [], ordered: false, route: null, driving: false,
-  start: { mode: 'gps' }, end: { mode: 'any' }, saved: [], log: [],
-  settings: { city: '', nav: 'waze', service: 2, theme: 'auto', depart: '', until: '', side: true, mode: 'full' },
+  start: { mode: 'gps' }, end: { mode: 'any' }, saved: [], log: [], starts: [],
+  settings: { city: '', nav: 'waze', service: 2, theme: 'auto', depart: '', until: '', side: true, mode: 'full', auto: true },
 });
 let S = (() => {
   try { const d = JSON.parse(localStorage.getItem(KEY)), f = fresh(); return d ? { ...f, ...d, settings: { ...f.settings, ...d.settings } } : f; }
@@ -98,20 +99,34 @@ function deadlineMs() {
   const d = new Date(departMs()); d.setHours(+m[1], +m[2], 0, 0);
   return d > departMs() ? d.getTime() : null;
 }
-const driveMs = (sec, at) => sec / geo.traffic(new Date(at).getHours()) * 1000;
+let crowded = false;
+const checkCrowded = () => { const p = S.stops.filter(located); crowded = p.filter(geo.isCrowded).length * 2 > p.length; };
+const driveMs = (sec, at) => sec * geo.slowdown(new Date(at), crowded) * 1000;
+/** Minutes to allow at each stop: the average of earlier days, or the number from the settings until there is one. Today is left out so the plan stays the same all day. */
+const measured = () => learnedMinutes([...new Set(S.log.map(e => dayKey(e.at)))].filter(k => k < dayKey()).sort().map(dayPace));
+const stopMin = () => (S.settings.auto && measured()) || S.settings.service;
 /** Arrival times for the stops still ahead, plus totals. */
 function schedule() {
-  const begin = departMs(), eta = {};
-  let t = begin, km = 0;
-  const drive = sec => driveMs(sec, t);
+  checkCrowded();
+  const begin = departMs(), eta = {}, mins = stopMin(), start = S.starts[S.starts.length - 1];
+  let t = begin, km = 0, road = 0, n = 0, wait = false;
+  // On the way, time already spent since the last tick belongs to the next stop. If nothing was
+  // ticked yet on a whole-route drive, the plan is assumed to be on track until it runs over.
+  if (S.driving && start && dayKey(start.at) === dayKey()) {
+    const ticks = S.log.filter(e => e.at >= start.at), last = ticks.length ? Math.max(...ticks.map(e => e.at)) : start.at;
+    t = last; wait = !ticks.length && S.settings.mode === 'full' ? 'all' : 'first';
+  }
+  const drive = leg => { const ms = driveMs(leg.sec, t); t += ms; road += ms; km += leg.km; };
   for (const s of todo()) {
     if (!located(s)) continue;
-    if (s.leg) { t += drive(s.leg.sec); km += s.leg.km; }
-    eta[s.id] = t;
-    t += S.settings.service * 60000;
+    if (s.leg) drive(s.leg);
+    eta[s.id] = wait ? Math.max(t, Date.now()) : t;
+    t += mins * 60000; n++;
+    if (wait === 'first') { t = Math.max(t, Date.now()); wait = false; }
   }
-  if (S.route?.endLeg) { t += drive(S.route.endLeg.sec); km += S.route.endLeg.km; }
-  return { eta, km, sec: (t - begin) / 1000, finish: t };
+  if (S.route?.endLeg) drive(S.route.endLeg);
+  if (wait) t = Math.max(t, Date.now());
+  return { eta, km, sec: (t - begin) / 1000, finish: t, road: road / 1000, n, mins };
 }
 
 /* ---------- ordering ---------- */
@@ -157,15 +172,16 @@ async function order() {
     if (!ok.length) { toast(offline ? 'אין חיבור לאינטרנט. נסה שוב כשיש קליטה' : 'לא נמצאו כתובות. לחץ על תחנה כדי לתקן'); return; }
     step('בודק זמני נסיעה', 72);
     const pts = [...(start ? [start] : []), ...ok.map(spot), ...(end ? [end] : [])], off = start ? 1 : 0;
+    checkCrowded();
     const { cost } = await geo.timeMatrix(pts);
     step('מחפש את הסדר המהיר', 88);
     await new Promise(r => setTimeout(r, 60));
-    const ends = { start: start ? 0 : null, end: end ? pts.length - 1 : null }, limit = deadlineMs(), stopAt = i => ok[i - off];
+    const ends = { start: start ? 0 : null, end: end ? pts.length - 1 : null }, limit = deadlineMs(), mins = stopMin(), stopAt = i => ok[i - off];
     let seq, left = [];
     if (limit) {
       const fits = o => { // a minute is kept spare for rounding
         let t = departMs() + 60000;
-        o.forEach((i, k) => { if (k) t += driveMs(cost[o[k - 1]][i], t); if (stopAt(i)) t += S.settings.service * 60000; });
+        o.forEach((i, k) => { if (k) t += driveMs(cost[o[k - 1]][i], t); if (stopAt(i)) t += mins * 60000; });
         return t <= limit;
       };
       const best = solveWithin(cost, fits, { ...ends, must: ok.flatMap((s, i) => s.pin ? [i + off] : []) });
@@ -263,7 +279,8 @@ function render() {
     if (S.ordered && S.route) {
       kids.push(mapWrap);
       if (plan && todo().length) kids.push(h('div', { class: 'totals num' },
-        h('div', {}, h('b', {}, duration(plan.sec)), h('span', {}, 'סך הכול')), h('div', {}, h('b', {}, plan.km.toFixed(1)), h('span', {}, 'ק״מ')), h('div', {}, h('b', {}, clock(plan.finish)), h('span', {}, 'סיום משוער')),
+        h('div', {}, h('b', {}, duration(plan.sec)), h('span', {}, 'זמן בשטח')), h('div', {}, h('b', {}, plan.km.toFixed(1)), h('span', {}, 'ק״מ')), h('div', {}, h('b', {}, clock(plan.finish)), h('span', {}, 'סיום משוער')),
+        h('button', { class: 'split', onclick: settingsSheet }, `${duration(plan.road)} נסיעה + ${count(plan.n, 'עצירה אחת', 'עצירות')} של ${plan.mins} דק׳`, S.settings.auto && measured() ? ' (הממוצע שלך)' : ''),
         deadlineMs() && plan.finish > deadlineMs() + 60000 && h('span', { class: 'note' }, `הסיום יוצא אחרי ${S.settings.until}`), !S.route.real && h('span', { class: 'note' }, 'אין כרגע נתוני כבישים, לכן הזמנים הם הערכה גסה')));
     }
     kids.push(tripCard(), listHead(), stopList(today(), plan));
@@ -317,7 +334,7 @@ function dock() {
   return h('div', { class: 'dock' }, h('button', { class: 'btn square', 'aria-label': 'הוספת תחנות', onclick: () => addSheet() }, icon('plus')),
     !left && later().length ? h('button', { class: 'btn main', onclick: nextDay }, icon('loop'), `המשך עם ${count(later().length, 'התחנה שנשארה', 'התחנות שנשארו')}`)
       : !left ? h('button', { class: 'btn main', onclick: () => { S.stops.forEach(s => s.status = 'todo'); unorder(); save(); render(); } }, icon('loop'), 'התחלה מחדש')
-      : S.ordered ? h('button', { class: 'btn main', onclick: () => { S.driving = true; save(); render(); } }, icon('nav'), today().length > left ? 'ממשיכים בדרך' : 'יוצאים לדרך')
+      : S.ordered ? h('button', { class: 'btn main', onclick: () => { setOut(); S.driving = true; save(); render(); } }, icon('nav'), today().length > left ? 'ממשיכים בדרך' : 'יוצאים לדרך')
         : h('button', { class: 'btn main', onclick: order }, icon('loop'), 'סידור המסלול'));
 }
 
@@ -362,6 +379,22 @@ function drag(e, s) {
 }
 
 /* ---------- driving ---------- */
+/** Remembers when work on this route began. Until the first tick, a later tap on navigation moves it. */
+function setOut() {
+  if (today().some(s => s.status !== 'todo')) return;
+  const last = S.starts[S.starts.length - 1];
+  if (last && !S.log.some(e => e.at >= last.at)) S.starts.pop();
+  S.starts = [...S.starts.filter(x => x.at > Date.now() - 30 * 864e5), { at: Date.now(), sec: 0 }];
+  S.starts[S.starts.length - 1].sec = schedule().sec;
+  save();
+}
+/** How far the day is from the plan made when setting out. */
+function driftText(plan) {
+  const start = S.starts[S.starts.length - 1];
+  if (!start || dayKey(start.at) !== dayKey() || !S.log.some(e => e.at >= start.at)) return '';
+  const min = Math.round((plan.finish - start.at - start.sec * 1000) / 60000);
+  return Math.abs(min) < 5 ? 'לפי התכנון' : min > 0 ? `${min} דק׳ מאחורי התכנון` : `${-min} דק׳ לפני התכנון`;
+}
 /** Which way the road leads to the stop, so the driver knows they are on its side. */
 function arriveText(s) {
   const a = !s.approx && s.leg?.arrive;
@@ -378,7 +411,7 @@ function driveView() {
   if (!s) {
     const done = S.stops.filter(x => x.status === 'done').length, skipped = total - done, rest = later().length;
     return h('main', { class: 'drive' }, h('div', { class: 'drive-in' }, top, h('div', { class: 'finish' }, h('div', { class: 'tick' }, icon('check')), h('h2', {}, 'סיימת!'),
-      h('p', {}, done === 1 ? 'תחנה אחת בוצעה' : `${done} תחנות בוצעו`, skipped ? (skipped === 1 ? ', אחת דולגה' : `, ${skipped} דולגו`) : ''), rest > 0 && h('p', {}, `${count(rest, 'תחנה אחת נשארה', 'תחנות נשארו')} ליום אחר`), h('button', { class: 'btn main', style: 'margin-bottom:10px', onclick: summarySheet }, 'סיכום יום'), skipped > 0 && h('button', { class: 'btn', style: 'margin-bottom:10px', onclick: () => { S.stops.forEach(x => { if (x.status === 'skipped') { x.status = 'todo'; unlog(x); } }); save(); render(); } }, 'חזרה לתחנות שדולגו'), h('button', { class: 'btn', onclick: leave }, 'חזרה לרשימה'))));
+      h('p', {}, done === 1 ? 'תחנה אחת בוצעה' : `${done} תחנות בוצעו`, skipped ? (skipped === 1 ? ', אחת דולגה' : `, ${skipped} דולגו`) : ''), rest > 0 && h('p', {}, `${count(rest, 'תחנה אחת נשארה', 'תחנות נשארו')} ליום אחר`), paceTitle(verdict(dayPace(dayKey()))) && h('p', { class: 'pace-line' }, paceTitle(verdict(dayPace(dayKey())))), h('button', { class: 'btn main', style: 'margin-bottom:10px', onclick: summarySheet }, 'סיכום יום'), skipped > 0 && h('button', { class: 'btn', style: 'margin-bottom:10px', onclick: () => { S.stops.forEach(x => { if (x.status === 'skipped') { x.status = 'todo'; unlog(x); } }); save(); render(); } }, 'חזרה לתחנות שדולגו'), h('button', { class: 'btn', onclick: leave }, 'חזרה לרשימה'))));
   }
   if (S.settings.mode === 'full') return fullView(top, track);
   const mark = status => {
@@ -395,11 +428,11 @@ function driveView() {
     h('h2', {}, s.name || s.addr), h('p', { class: 'addr' }, [s.addr !== s.name && s.addr, s.city].filter(Boolean).join(', ')), s.note && h('p', { class: 'memo' }, s.note),
     arriveText(s) && h('p', { class: 'arrive' }, icon('turn'), arriveText(s)),
     s.approx && h('p', { class: 'memo' }, 'המיקום משוער, לכן הניווט ייפתח לפי הכתובת'),
-    h('a', { class: 'btn main', href: links[main], ...out }, icon('nav'), `ניווט ב-${APPS[main]}`.replace('ב-מפות', 'במפות')),
+    h('a', { class: 'btn main', href: links[main], onclick: setOut, ...out }, icon('nav'), `ניווט ב-${APPS[main]}`.replace('ב-מפות', 'במפות')),
     h('div', { class: 'row' }, Object.keys(APPS).filter(k => k !== main).map(k => h('a', { class: 'btn', href: links[k], ...out }, APPS[k])), s.phone && h('a', { class: 'btn', href: 'tel:' + s.phone, 'aria-label': 'חיוג' }, icon('phone'))));
   return h('main', { class: 'drive' }, h('div', { class: 'drive-in' }, top, track, card,
     h('div', { class: 'row act' }, h('button', { class: 'btn go', onclick: () => mark('done') }, icon('check'), 'בוצע'), h('button', { class: 'btn', onclick: () => mark('skipped') }, 'דילוג')),
-    h('section', { class: 'after' }, h('h3', { class: 'num' }, left.length > 1 ? `בהמשך · סיום משוער ${clock(plan.finish)}` : 'זו התחנה האחרונה'), late && h('p', { class: 'memo' }, `בקצב הזה הסיום יוצא אחרי ${S.settings.until}. סידור מכאן יתאים את הרשימה לזמן שנשאר.`),
+    h('section', { class: 'after' }, h('h3', { class: 'num' }, left.length > 1 ? ['בהמשך', `סיום משוער ${clock(plan.finish)}`, driftText(plan)].filter(Boolean).join(' · ') : 'זו התחנה האחרונה'), late && h('p', { class: 'memo' }, `בקצב הזה הסיום יוצא אחרי ${S.settings.until}. סידור מכאן יתאים את הרשימה לזמן שנשאר.`),
       h('ol', {}, left.slice(1, 4).map(x => h('li', {}, h('span', { class: 'badge num' }, S.stops.indexOf(x) + 1), h('span', {}, x.name || x.addr))))),
     modeSwitch('full', 'מעבר למסלול שלם ב-Google Maps')));
 }
@@ -418,8 +451,11 @@ function fullView(top, track) {
   return h('main', { class: 'drive' }, h('div', { class: 'drive-in' }, top, track,
     h('section', { class: 'now' }, h('h2', { class: 'num', style: 'margin-top:0' }, all.length <= size ? 'המסלול שלך' : `תחנות ${first + 1} עד ${last}`),
       h('p', { class: 'addr num' }, `${count(open.length, 'נשארה תחנה אחת', 'תחנות לביצוע')} · ${all.length <= size ? 'סיום משוער' : 'כל המסלול עד'} ${clock(plan.finish)}`),
+      driftText(plan) && h('p', { class: 'addr num' }, driftText(plan)),
       over && h('p', { class: 'memo' }, `בקצב הזה הסיום יוצא אחרי ${S.settings.until}`),
-      link && h('a', { class: 'btn main', href: link.url, target: '_blank', rel: 'noopener' }, icon('nav'), 'פתיחה ב-Google Maps')),
+      link && h('a', { class: 'btn main', href: link.url, onclick: setOut, target: '_blank', rel: 'noopener' }, icon('nav'), 'פתיחה ב-Google Maps'),
+      link && h('p', { class: 'hint', style: 'margin-top:10px' }, `Google Maps מראה את זמן הנסיעה עם הפקקים של עכשיו. להוסיף לו ${duration(open.filter(located).length * plan.mins * 60)} של עצירות.`),
+      link && h('a', { class: 'btn', style: 'margin-top:10px', href: navLinks(open.find(located)).waze.replace('&navigate=yes', ''), target: '_blank', rel: 'noopener' }, 'בדיקת פקקים לתחנה הבאה ב-Waze')),
     h('ol', { class: 'ticks' }, part.map((s, i) => h('li', {}, h('button', { class: 'tick-row ' + s.status, 'aria-pressed': String(s.status === 'done'), onclick: () => set([s], s.status === 'todo' ? 'done' : 'todo') },
       h('span', { class: 'badge num' }, first + i + 1), h('span', { class: 'txt' }, h('b', {}, s.name || s.addr), h('small', {}, s.status === 'skipped' ? 'דולגה' : !located(s) ? 'לא נמצאה במפה, ולכן לא במסלול' : sideText(s) || s.addr)), h('span', { class: 'box' }, s.status === 'done' && icon('check')))))),
     h('div', { class: 'row act' }, h('button', { class: 'btn go', onclick: () => close('done') }, icon('check'), 'הכול בוצע'), h('button', { class: 'btn', onclick: () => close('skipped') }, 'דילוג על השאר')),
@@ -557,10 +593,11 @@ function departSheet() {
 /* ---------- day summary ---------- */
 const dayKey = (at = Date.now()) => new Date(at).toLocaleDateString('sv');
 const dayLog = key => S.log.filter(e => dayKey(e.at) === key).sort((a, b) => a.at - b.at);
+const dayPace = key => measureDay(dayLog(key), S.starts.filter(x => dayKey(x.at) === key));
 function unlog(s) { S.log = S.log.filter(e => e.id !== s.id || dayKey(e.at) !== dayKey()); }
 function logStop(s) {
   unlog(s);
-  S.log = [...S.log.filter(e => e.at > Date.now() - 30 * 864e5), { id: s.id, name: s.name || s.addr, code: s.code, city: s.city, status: s.status, at: Date.now() }];
+  S.log = [...S.log.filter(e => e.at > Date.now() - 30 * 864e5), { id: s.id, name: s.name || s.addr, code: s.code, city: s.city, status: s.status, at: Date.now(), drive: s.leg && located(s) ? Math.round(driveMs(s.leg.sec, Date.now()) / 1000) : 0, plan: stopMin() }];
 }
 function summaryText(key) {
   const all = dayLog(key), done = all.filter(e => e.status === 'done'), skipped = all.filter(e => e.status === 'skipped'), open = key === dayKey() ? S.stops.filter(s => s.status === 'todo' || s.status === 'later') : [];
@@ -570,15 +607,32 @@ function summaryText(key) {
     ...(skipped.length ? ['', `דולגו (${skipped.length}):`, ...skipped.map(e => `- ${clock(e.at)} ${label(e)}`)] : []),
     ...(open.length ? ['', `נשארו (${open.length}):`, ...open.map(s => `- ${label(s)}`)] : [])].join('\n');
 }
+const paceTitle = v => !v ? '' : v.kind === 'even' ? 'עבדת בקצב הצפוי' : v.kind === 'fast' ? `עבדת מהר ב-${v.pct}% מהצפוי` : `עבדת לאט ב-${v.pct}% מהצפוי`;
+const minutes = sec => `${(sec / 60).toFixed(1).replace('.0', '')} דק׳`;
+/** The private part of the day summary: pace against the plan and against earlier days. */
+function paceCard(key) {
+  const day = dayPace(key), v = verdict(day);
+  if (!v) return h('p', { class: 'hint' }, 'מדד הקצב יופיע כשתסמן לפחות 3 תחנות תוך כדי העבודה.');
+  const before = [...new Set(S.log.map(e => dayKey(e.at)))].filter(k => k < key).sort().slice(-5).map(dayPace).filter(d => d.n >= 3);
+  const usual = before.length ? before.reduce((a, d) => a + d.perStop * d.n, 0) / before.reduce((a, d) => a + d.n, 0) : null, gap = usual == null ? 0 : day.perStop - usual;
+  const row = (label, value, sub) => h('div', {}, h('dt', {}, label), h('dd', { class: 'num' }, h('b', {}, value), sub && h('small', {}, sub)));
+  return h('section', { class: 'pace ' + v.kind }, h('h3', {}, paceTitle(v)),
+    h('dl', {}, row('זמן עבודה', duration(day.real), `צפוי: ${duration(day.want)}`),
+      row('ממוצע בתחנה', minutes(day.perStop), usual == null ? '' : Math.abs(gap) < 12 ? `כמו בימים הקודמים (${minutes(usual)})` : `${gap < 0 ? 'מהר' : 'לאט'} מהימים הקודמים (${minutes(usual)})`),
+      day.breaks > 0 && row('הפסקות ועיכובים', duration(day.breaks), 'לא נספרו בקצב'),
+      day.slowest && day.slowest.sec > Math.max(300, day.perStop * 2) && row('התחנה הארוכה ביותר', minutes(day.slowest.sec), day.slowest.name)),
+    h('p', { class: 'hint' }, day.together ? 'חלק מהתחנות סומנו יחד, לכן הממוצע פחות מדויק. ' : '', 'המדד הזה רק בשבילך ולא נכלל בשליחה.'));
+}
 function summarySheet() {
   const days = [...new Set(S.log.map(e => dayKey(e.at)))].sort().reverse().slice(0, 4);
   sheet('סיכום יום', () => {
     if (!days.length) return [h('p', { class: 'hint' }, 'הסיכום יתמלא כשתסמן תחנות כ"בוצע" או "דילוג" בזמן הנסיעה.')];
     let key = days[0];
     const text = h('div', { class: 'report num' }), wa = h('a', { class: 'btn main', target: '_blank', rel: 'noopener' }, 'שליחה ב-WhatsApp');
-    const draw = () => { const t = summaryText(key); text.textContent = t; wa.href = 'https://wa.me/?text=' + encodeURIComponent(t); };
+    const pace = h('div', {});
+    const draw = () => { const t = summaryText(key); pace.replaceChildren(paceCard(key)); text.textContent = t; wa.href = 'https://wa.me/?text=' + encodeURIComponent(t); };
     draw();
-    return [days.length > 1 && seg(Object.fromEntries(days.map(d => [d, d === dayKey() ? 'היום' : d.slice(8) + '.' + d.slice(5, 7)])), key, v => { key = v; draw(); }), text, wa,
+    return [days.length > 1 && seg(Object.fromEntries(days.map(d => [d, d === dayKey() ? 'היום' : d.slice(8) + '.' + d.slice(5, 7)])), key, v => { key = v; draw(); }), pace, text, wa,
       h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(text.textContent); toast('הסיכום הועתק'); } catch { toast('ההעתקה לא הצליחה'); } } }, icon('paste'), 'העתקה')].filter(Boolean);
   });
 }
@@ -671,11 +725,16 @@ export function importRoutes(data) {
 function settingsSheet() {
   const set = (k, v) => { S.settings[k] = v; save(); render(); };
   sheet('הגדרות', () => {
-    const mins = h('b', { class: 'num' }), show = () => { mins.textContent = `${S.settings.service} דק׳`; }; show();
+    const mins = h('b', { class: 'num' }), label = h('span', {}), note = h('p', { class: 'hint' }), show = () => {
+      const m = measured();
+      mins.textContent = `${S.settings.service} דק׳`; label.textContent = S.settings.auto ? 'עד שיימדד ממוצע' : 'זמן קבוע';
+      note.textContent = m ? `הממוצע שנמדד אצלך: ${m} דק׳ לתחנה, כולל חניה והליכה.` : 'הממוצע יימדד לבד. הוא יופיע ביום שאחרי יום עבודה עם 5 תחנות לפחות.';
+    }; show();
     const add = d => () => { set('service', Math.max(0, Math.min(60, S.settings.service + d))); show(); };
     return [h('div', { class: 'field' }, h('span', {}, 'איך נוסעים'), seg({ full: 'מסלול שלם בגוגל', single: 'תחנה אחר תחנה' }, S.settings.mode, v => set('mode', v))),
       h('div', { class: 'field' }, h('span', {}, 'אפליקציה לניווט תחנה אחר תחנה'), seg({ waze: 'Waze', google: 'Google', apple: 'Apple' }, S.settings.nav, v => set('nav', v))),
-      h('div', { class: 'setting' }, h('span', {}, 'זמן בכל תחנה'), h('div', { class: 'stepper' }, h('button', { onclick: add(-1), 'aria-label': 'פחות' }, '−'), mins, h('button', { onclick: add(1), 'aria-label': 'יותר' }, '+'))),
+      h('div', { class: 'field' }, h('span', {}, 'זמן בכל תחנה'), seg({ auto: 'הממוצע שלי', fixed: 'זמן קבוע' }, S.settings.auto ? 'auto' : 'fixed', v => { set('auto', v === 'auto'); show(); }), note),
+      h('div', { class: 'setting' }, label, h('div', { class: 'stepper' }, h('button', { onclick: add(-1), 'aria-label': 'פחות' }, '−'), mins, h('button', { onclick: add(1), 'aria-label': 'יותר' }, '+'))),
       h('div', { class: 'field' }, h('span', {}, 'להגיע מהצד של הכביש שבו נמצאת התחנה'), seg({ on: 'כן', off: 'לא משנה' }, S.settings.side ? 'on' : 'off', v => { unorder(); set('side', v === 'on'); })),
       h('div', { class: 'field' }, h('span', {}, 'עיר קבועה, לכתובות בלי עיר'), cityInput(S.settings.city, e => { S.settings.city = cleanLine(e.target.value); save(); })),
       h('div', { class: 'field' }, h('span', {}, 'מראה'), seg({ auto: 'לפי הטלפון', light: 'בהיר', dark: 'כהה' }, S.settings.theme, v => set('theme', v))),
@@ -687,6 +746,8 @@ function settingsSheet() {
 render();
 geo.loadStops().catch(() => {});
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.ordered && !work && !$('dialog[open]') && !$('.dragging')) render(); });
+// Keeps the finish time current while the drive screen is open
+setInterval(() => { if (!document.hidden && S.driving && todo().length && !work && !$('dialog[open]')) render(); }, 60000);
 addEventListener('load', drawMap);
 navigator.storage?.persist?.().catch?.(() => {});
 if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});

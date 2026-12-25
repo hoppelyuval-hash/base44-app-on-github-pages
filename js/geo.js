@@ -125,8 +125,8 @@ export function airKm(a, b) {
   const r = x => x * Math.PI / 180, h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2;
   return 12742 * Math.asin(Math.sqrt(h));
 }
-// Rough guess when road data is unavailable: roads are ~1.4x longer than a straight line, 30 km/h
-const guess = (a, b) => { const km = airKm(a, b) * 1.4; return { km, sec: km / 30 * 3600 }; };
+// Rough guess when road data is unavailable: roads are ~1.4x longer than a straight line, 40 km/h without traffic
+const guess = (a, b) => { const km = airKm(a, b) * 1.4; return { km, sec: km / 40 * 3600 }; };
 const coords = pts => pts.map(p => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`).join(';');
 
 // `side` marks a point that must be reached on its own side of the road, as a bus or van would.
@@ -160,5 +160,14 @@ export async function roadRoute(pts) {
   return { real: false, legs: pts.slice(1).map((p, i) => guess(pts[i], p)), line: pts.map(p => [p.lat, p.lng]) };
 }
 
-// Typical speed compared with an empty road, by departure hour (rough estimates, same as the original app)
-export const traffic = h => h >= 7 && h < 9 ? .7 : h >= 9 && h < 12 ? 1 : h >= 12 && h < 15 ? 1.15 : h >= 15 && h < 17 ? .95 : h >= 17 && h < 19 ? .65 : 1.25;
+/**
+ * How much longer a drive usually takes than on an empty road, by weekday and hour.
+ * Set by comparing routes in six cities with typical traffic data. Not live traffic.
+ */
+export function slowdown(date, crowded) {
+  const h = date.getHours(), d = date.getDay(), rest = (d === 5 && h >= 15) || (d === 6 && h < 19);
+  const base = h >= 22 || h < 6 ? 1.1 : rest || h >= 19 ? 1.15 : h < 7 ? 1.2 : h >= 10 && h < 13 ? 1.35 : 1.4;
+  return base * (crowded ? 1.4 : 1);
+}
+/** The central metro area and Jerusalem, where city streets are about 1.4x slower than elsewhere. */
+export const isCrowded = p => (p.lat > 31.9 && p.lat < 32.25 && p.lng > 34.7 && p.lng < 34.97) || (p.lat > 31.7 && p.lat < 31.87 && p.lng > 35.13 && p.lng < 35.27);

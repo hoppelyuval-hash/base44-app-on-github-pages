@@ -62,6 +62,7 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 .totals { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 0 8px; padding: 2px 4px 14px; }
 .totals b { display: block; font-size: 27px; line-height: 1.2; font-weight: 700; letter-spacing: -.5px; white-space: nowrap; }
 .totals span { color: var(--soft); font-size: 14px; }
+.totals .split { grid-column: 1 / -1; min-height: 44px; margin-top: 4px; text-align: start; color: var(--soft); font-size: 15px; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; }
 .totals .note { grid-column: 1 / -1; color: var(--warn); margin-top: 8px; }
 
 /* list */
@@ -177,6 +178,10 @@ dialog.closing { animation: sheet .18s ease-in reverse forwards; }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; } .stepper { display: flex; align-items: center; gap: 6px; } .stepper button { width: 44px; height: 44px; border-radius: 12px; background: var(--fill); font-size: 22px; } .stepper b { min-width: 58px; text-align: center; }
 .saved { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); } .saved > button:first-child { flex: 1; min-width: 0; min-height: 64px; text-align: start; } .saved small { color: var(--soft); display: block; }
 .report { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 46dvh; overflow-y: auto; font-size: 15px; line-height: 1.6; user-select: text; -webkit-user-select: text; }
+.pace { border-radius: 16px; padding: 14px 16px; background: var(--fill); } .pace.fast { background: var(--go-soft); } .pace.slow { background: var(--warn-soft); }
+.pace h3 { font-size: 20px; } .pace.fast h3 { color: var(--go); } .pace.slow h3 { color: var(--warn); }
+.pace dl { margin: 10px 0; display: grid; gap: 10px; } .pace dl > div { display: flex; justify-content: space-between; gap: 14px; } .pace dt { flex: none; } .pace dd { margin: 0; text-align: end; } .pace dd small { display: block; font-size: 14px; color: var(--soft); }
+.finish .pace-line { font-weight: 700; color: var(--ink); }
 .hint { color: var(--soft); font-size: 14px; }
 
 #toasts { position: fixed; z-index: 100; bottom: calc(env(safe-area-inset-bottom) + 84px); inset-inline: 16px; display: grid; gap: 8px; justify-items: center; pointer-events: none; }
