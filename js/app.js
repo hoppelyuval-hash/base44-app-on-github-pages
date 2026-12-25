@@ -307,7 +307,7 @@ const SCENE = `<path d="M0 118h320" stroke="var(--night)" stroke-width="34"/><pa
 const empty = () => h('section', { class: 'empty' }, svg(SCENE, 'class="scene" viewBox="0 0 320 140"'),
   h('h2', {}, 'לאן נוסעים היום?'), h('p', {}, 'מדביקים רשימת תחנות או כתובות, ומקבלים את סדר הנסיעה המהיר.'),
   S.stops.length > 0 && h('button', { class: 'btn main', onclick: () => { home = null; render(); } }, icon('nav'), `חזרה למסלול · ${count(S.stops.length, 'תחנה אחת', 'תחנות')}`),
-  h('button', { class: S.stops.length ? 'btn' : 'btn main', onclick: pasteList }, icon('paste'), S.stops.length ? 'הדבקת רשימה חדשה' : 'הדבקת רשימה'), h('button', { class: 'btn', onclick: () => addSheet() }, icon('plus'), 'הוספת תחנה אחת'),
+  h('button', { class: S.stops.length ? 'btn' : 'btn main', onclick: () => pasteSheet() }, icon('paste'), S.stops.length ? 'הדבקת רשימה חדשה' : 'הדבקת רשימה'), h('button', { class: 'btn', onclick: () => addSheet() }, icon('plus'), 'הוספת תחנה אחת'),
   dayLog(dayKey()).length > 0 && h('button', { class: 'btn', onclick: summarySheet }, icon('check'), 'סיכום היום'),
   S.stops.length > 0 && h('button', { class: 'btn bad', onclick: resetSheet }, icon('loop'), 'איפוס המסלול'));
 
@@ -499,16 +499,23 @@ function cityInput(value, oninput) {
   return h('div', {}, h('input', { class: 'input', list: id, value, placeholder: 'למשל: חיפה', autocomplete: 'off', oninput }), h('datalist', { id }, geo.cityNames().slice(0, 300).map(c => h('option', { value: c }))));
 }
 
-async function pasteList() {
-  let text = '';
-  try { text = await navigator.clipboard.readText(); } catch {}
-  pasteSheet(text);
-}
-
-function pasteSheet(text = '') {
+function pasteSheet() {
   geo.loadStops().then(() => refresh()).catch(() => toast('רשימת התחנות לא נטענה. בדוק חיבור לאינטרנט'));
   let mode = 'replace', date = '', items = [], city = mainCity() || '';
-  const area = h('textarea', { class: 'input', placeholder: 'הדבק כאן רשימת תחנות מהמערכת,\nאו כתובות: כל כתובת בשורה', value: text, oninput: () => refresh() });
+  const area = h('textarea', { class: 'input', placeholder: 'הדבק כאן רשימת תחנות מהמערכת,\nאו כתובות: כל כתובת בשורה', oninput: () => refresh() });
+  // The iPhone asks with a small "Paste" bubble before any app may read what was copied. It cannot be
+  // skipped, so it is only triggered from this button, next to an explanation.
+  const tip = h('p', { class: 'hint', role: 'status' }), clip = h('div', { class: 'clip' });
+  const TIP = 'האייפון יבקש אישור בבועה קטנה. לחץ בה על Paste (או "הדבק").';
+  const clipBtn = h('button', { class: 'btn main', onclick: async () => {
+    tip.textContent = 'עכשיו לחץ על הבועה Paste שליד האצבע'; tip.classList.add('now-tap');
+    let text = '', failed = false;
+    try { text = await navigator.clipboard.readText(); } catch { failed = true; }
+    tip.classList.remove('now-tap');
+    tip.textContent = failed ? 'לא הודבק. נסה שוב ולחץ על Paste, או לחץ לחיצה ארוכה בתיבה.' : text.trim() ? TIP : 'לא העתקת עדיין טקסט. העתק את הרשימה ונסה שוב.';
+    if (text.trim()) { area.value = text; refresh(); }
+  } }, icon('paste'), 'הדבקה');
+  tip.textContent = TIP;
   const found = h('div', { class: 'found', role: 'status' }), extra = h('div', { class: 'field' });
   const go = h('button', { class: 'btn main' }, '');
   let extraKind = null;
@@ -531,9 +538,12 @@ function pasteSheet(text = '') {
     const c = chosen(), n = c.length, known = c.filter(i => i.code && geo.findByCode(i.code)).length;
     found.className = 'found' + (n ? '' : ' none');
     found.replaceChildren(...(n ? [icon('check'), (n === 1 ? 'זוהתה תחנה אחת' : `זוהו ${n} תחנות`) + (known ? `, ${known === n ? 'כולן' : known} עם מיקום מדויק` : '')] : [area.value.trim() ? 'לא זוהו תחנות בטקסט' : 'התחנות יזוהו לבד אחרי ההדבקה']));
+    const blank = !area.value.trim();
+    if (blank !== clip.hasChildNodes()) clip.replaceChildren(...(blank ? [clipBtn, tip] : []));
+    clip.hidden = !blank; go.style.display = blank ? 'none' : '';
     go.disabled = !n; go.textContent = n > 1 ? `הוספת ${n} תחנות` : 'הוספה';
   }
-  const d = sheet('הדבקת רשימה', close => {
+  sheet('הדבקת רשימה', close => {
     go.onclick = async () => {
       const add = chosen().map(i => {
         const k = i.code && geo.findByCode(i.code);
@@ -553,7 +563,7 @@ function pasteSheet(text = '') {
       unorder(); save();
       await close(); render(); scrollTo(0, 0);
     };
-    return [area, found, extra, S.stops.length > 0 && seg({ replace: 'במקום הרשימה הקיימת', add: 'בנוסף אליה' }, mode, v => { mode = v; }), go].filter(Boolean);
+    return [clip, area, found, extra, S.stops.length > 0 && seg({ replace: 'במקום הרשימה הקיימת', add: 'בנוסף אליה' }, mode, v => { mode = v; }), go].filter(Boolean);
   });
   refresh();
 }
@@ -577,7 +587,7 @@ function addSheet() {
     unorder(); save(); render();
     toast(`נוספה: ${r.stop?.name || r.text}`); box.input.value = ''; box.list.replaceChildren(); box.input.focus();
   }, 'כתובת, שם תחנה או מספר תחנה');
-  sheet('הוספת תחנות', close => [box.input, h('button', { class: 'btn', onclick: async () => { await close(); pasteList(); } }, icon('paste'), 'הדבקת רשימה שלמה'), box.list], { tall: true });
+  sheet('הוספת תחנות', close => [box.input, h('button', { class: 'btn', onclick: async () => { await close(); pasteSheet(); } }, icon('paste'), 'הדבקת רשימה שלמה'), box.list], { tall: true });
 }
 
 function pointSheet(which) {

@@ -178,6 +178,7 @@ dialog.closing { animation: sheet .18s ease-in reverse forwards; }
 .input:focus { border-color: var(--ink); } textarea.input { min-height: 190px; resize: none; line-height: 1.5; } textarea.input.short { min-height: 76px; }
 .seg { display: flex; background: var(--fill); border-radius: 14px; padding: 4px; } .seg button { flex: 1; min-height: 44px; border-radius: 11px; font-weight: 500; font-size: 15px; }
 .seg button[aria-pressed=true] { background: var(--card); font-weight: 700; box-shadow: 0 1px 4px #0002; }
+.clip { display: grid; gap: 8px; } .clip .hint { min-height: 2.8em; } .clip[hidden] { display: none; } .hint.now-tap { color: var(--ink); font-weight: 700; }
 .found { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--go); min-height: 24px; } .found.none { color: var(--soft); font-weight: 400; }
 .results { list-style: none; margin: 0; padding: 0; } .results button { display: flex; gap: 12px; align-items: center; width: 100%; min-height: 60px; text-align: start; border-bottom: 1px solid var(--line); }
 .results b { font-weight: 600; display: block; } .results small { color: var(--soft); font-size: 14px; }
