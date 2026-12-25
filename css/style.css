@@ -92,6 +92,9 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 .stop.drag::before { display: none; } .stop.drag .badge { box-shadow: none; }
 .dragging .stop:not(.drag) { transition: transform .2s var(--ease); }
 
+.later-head { font-size: 16px; font-weight: 600; color: var(--soft); margin: 22px 0 4px; }
+.stop.later .badge { background: var(--fill); color: var(--soft); } .stop.later b { color: var(--soft); font-weight: 500; }
+
 /* empty */
 .empty { text-align: center; padding: 20px 8px 0; }
 .empty svg.scene { width: 100%; max-width: 320px; margin-bottom: 14px; }
@@ -136,6 +139,8 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 .now h2 { font-size: 30px; line-height: 1.15; font-weight: 700; letter-spacing: -.6px; margin: 14px 0 4px; overflow-wrap: anywhere; }
 .now .addr { color: var(--soft); font-size: 17px; }
 .now .memo { background: var(--warn-soft); color: var(--warn); border-radius: 12px; padding: 10px 12px; margin-top: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.now .arrive { display: flex; gap: 8px; margin-top: 12px; font-weight: 500; font-size: 15px; } .now .arrive .i { width: 20px; height: 20px; color: var(--sign); }
+.after .memo { background: var(--warn-soft); color: var(--warn); border-radius: 12px; padding: 10px 12px; margin: 6px 0; font-size: 15px; }
 .now .btn.main { min-height: 68px; font-size: 20px; margin-top: 18px; }
 .now .row { margin-top: 10px; } .now .row .btn { min-height: 48px; font-size: 15px; }
 .drive .act { margin-top: 12px; } .drive .act .btn { min-height: 64px; } .drive .act .go { flex: 2; } .drive .act .btn:last-child { flex: 1; }
@@ -165,6 +170,7 @@ dialog.closing { animation: sheet .18s ease-in reverse forwards; }
 .results b { font-weight: 600; display: block; } .results small { color: var(--soft); font-size: 14px; }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; } .stepper { display: flex; align-items: center; gap: 6px; } .stepper button { width: 44px; height: 44px; border-radius: 12px; background: var(--fill); font-size: 22px; } .stepper b { min-width: 58px; text-align: center; }
 .saved { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); } .saved > button:first-child { flex: 1; min-width: 0; min-height: 64px; text-align: start; } .saved small { color: var(--soft); display: block; }
+.report { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 46dvh; overflow-y: auto; font-size: 15px; line-height: 1.6; user-select: text; -webkit-user-select: text; }
 .hint { color: var(--soft); font-size: 14px; }
 
 #toasts { position: fixed; z-index: 100; bottom: calc(env(safe-area-inset-bottom) + 84px); inset-inline: 16px; display: grid; gap: 8px; justify-items: center; pointer-events: none; }

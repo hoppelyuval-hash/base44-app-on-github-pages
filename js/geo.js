@@ -129,10 +129,20 @@ export function airKm(a, b) {
 const guess = (a, b) => { const km = airKm(a, b) * 1.4; return { km, sec: km / 30 * 3600 }; };
 const coords = pts => pts.map(p => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`).join(';');
 
+// `side` marks a point that must be reached on its own side of the road, as a bus or van would.
+const sides = pts => pts.some(p => p.side) ? '&approaches=' + pts.map(p => p.side ? 'curb' : 'unrestricted').join(';') : '';
+const COMPASS = ['צפון', 'צפון־מזרח', 'מזרח', 'דרום־מזרח', 'דרום', 'דרום־מערב', 'מערב', 'צפון־מערב'];
+/** How the road reaches a stop: {side:'right'|'left'|'', heading, street}. */
+const arrival = leg => {
+  const last = leg.steps?.[leg.steps.length - 1], m = last?.maneuver;
+  return m ? { side: m.modifier === 'right' || m.modifier === 'left' ? m.modifier : '', heading: COMPASS[Math.round((m.bearing_before || 0) / 45) % 8], street: last.name || '' } : null;
+};
+
 /** Driving-time matrix in seconds. real=false means straight-line estimates. */
 export async function timeMatrix(pts) {
-  if (pts.length <= 100) try {
-    const r = await fetch(`https://router.project-osrm.org/table/v1/driving/${coords(pts)}?annotations=duration`, { signal: AbortSignal.timeout(15000) });
+  // If a stop cannot be reached on its own side, ask again without that rule
+  for (const rule of pts.length <= 100 ? new Set([sides(pts), '']) : []) try {
+    const r = await fetch(`https://router.project-osrm.org/table/v1/driving/${coords(pts)}?annotations=duration${rule}`, { signal: AbortSignal.timeout(15000) });
     const d = await r.json();
     if (d.code === 'Ok') return { real: true, cost: d.durations.map((row, i) => row.map((v, j) => v ?? guess(pts[i], pts[j]).sec)) };
   } catch {}
@@ -142,10 +152,10 @@ export async function timeMatrix(pts) {
 /** Road line and per-leg time/distance for points already in order. */
 export async function roadRoute(pts) {
   if (pts.length < 2) return { real: true, legs: [], line: pts.map(p => [p.lat, p.lng]) };
-  if (pts.length <= 100) try {
-    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${coords(pts)}?overview=full&geometries=geojson`, { signal: AbortSignal.timeout(15000) });
+  for (const rule of pts.length <= 100 ? new Set([sides(pts), '']) : []) try {
+    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${coords(pts)}?overview=full&geometries=geojson&steps=true${rule}`, { signal: AbortSignal.timeout(15000) });
     const d = await r.json();
-    if (d.code === 'Ok') return { real: true, legs: d.routes[0].legs.map(l => ({ km: l.distance / 1000, sec: l.duration })), line: d.routes[0].geometry.coordinates.map(([x, y]) => [+y.toFixed(5), +x.toFixed(5)]) };
+    if (d.code === 'Ok') return { real: true, legs: d.routes[0].legs.map(l => ({ km: l.distance / 1000, sec: l.duration, arrive: arrival(l) })), line: d.routes[0].geometry.coordinates.map(([x, y]) => [+y.toFixed(5), +x.toFixed(5)]) };
   } catch {}
   return { real: false, legs: pts.slice(1).map((p, i) => guess(pts[i], p)), line: pts.map(p => [p.lat, p.lng]) };
 }

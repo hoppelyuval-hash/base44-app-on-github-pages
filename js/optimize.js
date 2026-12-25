@@ -67,3 +67,50 @@ export function solve(cost, { start = null, end = null, budgetMs = 500, seed = 7
   }
   return wrap(best);
 }
+
+/**
+ * Picks as many stops as possible that still satisfy `fits(order)`, and orders them.
+ * `must` holds stops that are always included. Returns {order, left}.
+ */
+export function solveWithin(cost, fits, { start = null, end = null, must = [], budgetMs = 700 } = {}) {
+  const all = [...Array(cost.length).keys()], stops = all.filter(i => i !== start && i !== end), until = Date.now() + budgetMs;
+  const plan = (chosen, ms) => {
+    const idx = [...(start != null ? [start] : []), ...chosen, ...(end != null ? [end] : [])];
+    const sub = idx.map(a => idx.map(b => cost[a][b]));
+    return solve(sub, { start: start != null ? 0 : null, end: end != null ? idx.length - 1 : null, budgetMs: ms }).map(i => idx[i]);
+  };
+  const full = plan(stops, 400);
+  if (fits(full)) return { order: full, left: [] };
+
+  // Add the stop that lengthens the route least, for as long as the result still fits
+  const grow = order => {
+    let rest = stops.filter(i => !order.includes(i));
+    while (rest.length) {
+      const options = [];
+      for (const s of rest) for (let p = start != null ? 1 : 0; p <= order.length - (end != null ? 1 : 0); p++) {
+        const a = order[p - 1], b = order[p];
+        options.push([(a != null ? cost[a][s] : 0) + (b != null ? cost[s][b] : 0) - (a != null && b != null ? cost[a][b] : 0), s, p]);
+      }
+      options.sort((x, y) => x[0] - y[0]);
+      let next = null;
+      for (const [, s, p] of options.slice(0, 12)) { const c = [...order.slice(0, p), s, ...order.slice(p)]; if (fits(c)) { next = c; break; } }
+      if (!next) return order;
+      order = next; rest = rest.filter(i => order.includes(i) === false);
+    }
+    return order;
+  };
+  const size = o => pathCost(o, cost), inner = o => o.filter(i => i !== start && i !== end);
+  const better = (a, b) => !b || a.length > b.length || (a.length === b.length && size(a) < size(b) - 1e-6);
+  let best = null;
+  // Different first choices lead to different neighbourhoods, so try each
+  for (const seed of [null, ...stops.filter(i => !must.includes(i))]) {
+    const first = plan([...must, ...(seed != null ? [seed] : [])], 15);
+    if (seed != null && !fits(first)) continue;
+    let o = grow(first);
+    const tidy = plan(inner(o), 25);
+    if (fits(tidy) || !fits(o)) o = grow(tidy);
+    if (better(o, best)) best = o;
+    if (Date.now() > until) break;
+  }
+  return { order: best, left: stops.filter(i => !best.includes(i)) };
+}
