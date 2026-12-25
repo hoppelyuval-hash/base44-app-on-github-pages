@@ -1,0 +1,582 @@
+import { parseList, cleanLine } from './parse.js';
+import { solve } from './optimize.js';
+import * as geo from './geo.js';
+import { navLinks, googleParts } from './links.js';
+
+/* ---------- small helpers ---------- */
+const $ = (s, el = document) => el.querySelector(s);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const isNum = v => typeof v === 'number' && isFinite(v);
+
+/** Builds an element. Text is always inserted as text, never as HTML. */
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'value') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...kids.flat().filter(k => k != null && k !== false));
+  return el;
+}
+const svg = (inner, attrs) => { const t = document.createElement('template'); t.innerHTML = `<svg ${attrs} aria-hidden="true">${inner}</svg>`; return t.content.firstChild; };
+const ICONS = {
+  gear: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/>',
+  star: '<path d="M6 4h12v16l-6-4.5L6 20z"/>', plus: '<path d="M12 5v14M5 12h14"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  paste: '<path d="M9 4h6v3H9zM9 5.5H6V20h12V5.5h-3M9 12h6M9 16h4"/>', grip: '<path d="M5 9h14M5 15h14"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  nav: '<path d="M20 4L4 11l7 2 2 7z"/>', me: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>', flag: '<path d="M6 21V4h12l-3 4 3 4H6"/>',
+  back: '<path d="M9 5l7 7-7 7"/>', more: '<path d="M15 5l-7 7 7 7"/>', big: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>', phone: '<path d="M6 3h3l2 5-2.5 1.5a12 12 0 0 0 6 6L16 13l5 2v3a3 3 0 0 1-3 3A15 15 0 0 1 3 6a3 3 0 0 1 3-3z"/>',
+  trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>', loop: '<path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"/>', clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/>',
+};
+const icon = n => svg(ICONS[n], 'class="i" viewBox="0 0 24 24"');
+// The car faces left, the direction of travel in Hebrew
+const CAR = '<path d="M3 17v-5l7-2 6-6h16l7 6 2 3v4z" fill="#fff" stroke="#101b4a" stroke-width="2" stroke-linejoin="round"/><path d="M13 10l4-4h6v4zM26 6h5l5 4H26z" fill="#101b4a"/><circle cx="12" cy="17" r="4" fill="#101b4a" stroke="#fff" stroke-width="1.5"/><circle cx="33" cy="17" r="4" fill="#101b4a" stroke="#fff" stroke-width="1.5"/>';
+const car = () => svg(CAR, 'class="car" viewBox="0 0 44 22"');
+
+function toast(msg, action, fn) {
+  const t = h('div', { class: 'toast' }, msg, action && h('button', { onclick: () => { t.remove(); fn(); } }, action));
+  $('#toasts').replaceChildren(t);
+  // Toasts must sit above an open sheet
+  const top = [...document.querySelectorAll('dialog[open]')].pop();
+  (top || document.body).append($('#toasts'));
+  setTimeout(() => t.remove(), action ? 6000 : 3200);
+}
+
+/* ---------- saved data ---------- */
+const KEY = 'zariz_v1';
+const fresh = () => ({
+  stops: [], ordered: false, route: null, driving: false,
+  start: { mode: 'gps' }, end: { mode: 'any' }, saved: [],
+  settings: { city: '', nav: 'waze', service: 2, theme: 'auto', depart: '' },
+});
+let S = (() => {
+  try { const d = JSON.parse(localStorage.getItem(KEY)), f = fresh(); return d ? { ...f, ...d, settings: { ...f.settings, ...d.settings } } : f; }
+  catch { return fresh(); }
+})();
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('אין מספיק מקום לשמירה בטלפון'); }
+}
+let work = null; // {label, pct} while ordering the route
+
+const newStop = p => ({ id: uid(), name: '', addr: '', city: '', code: '', phone: '', note: '', lat: null, lng: null, approx: false, status: 'todo', leg: null, ...p });
+function fromStop(s, extra) { return newStop({ name: s.name, addr: s.street, city: s.city, code: s.code, lat: s.lat, lng: s.lng, ...extra }); }
+const located = s => s.lat != null;
+const todo = () => S.stops.filter(s => s.status === 'todo');
+const mainCity = () => {
+  const n = {}; for (const s of S.stops) if (s.city) n[s.city] = (n[s.city] || 0) + 1;
+  return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || S.settings.city;
+};
+
+function applyTheme() {
+  const dark = S.settings.theme === 'dark' || (S.settings.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  $('meta[name=theme-color]').content = dark ? '#0b1024' : '#f5f7ff';
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+
+/* ---------- times ---------- */
+const clock = ms => new Date(ms).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+const duration = sec => { const m = Math.max(1, Math.round(sec / 60)); return m < 60 ? `${m} דק׳` : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} שע׳`; };
+function departMs() {
+  const m = /^(\d\d):(\d\d)$/.exec(S.settings.depart);
+  if (!m || S.driving) return Date.now();
+  const d = new Date(); d.setHours(+m[1], +m[2], 0, 0);
+  return d < Date.now() - 6e5 ? d.getTime() + 864e5 : d.getTime();
+}
+/** Arrival times for the stops still ahead, plus totals. */
+function schedule() {
+  const begin = departMs(), eta = {};
+  let t = begin, km = 0;
+  const drive = sec => sec / geo.traffic(new Date(t).getHours()) * 1000;
+  for (const s of todo()) {
+    if (!located(s)) continue;
+    if (s.leg) { t += drive(s.leg.sec); km += s.leg.km; }
+    eta[s.id] = t;
+    t += S.settings.service * 60000;
+  }
+  if (S.route?.endLeg) { t += drive(S.route.endLeg.sec); km += S.route.endLeg.km; }
+  return { eta, km, sec: (t - begin) / 1000, finish: t };
+}
+
+/* ---------- ordering ---------- */
+const position = () => new Promise((ok, no) => navigator.geolocation
+  ? navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lng: p.coords.longitude }), no, { enableHighAccuracy: true, timeout: 9000, maximumAge: 30000 })
+  : no(new Error('no gps')));
+
+const step = (label, pct) => { work = { label, pct }; const w = $('.working'); if (!w) return render(); $('b', w).textContent = label; $('.car', w).style.transform = `translateX(${-pct / 100 * (w.clientWidth - 44)}px)`; };
+
+async function placePoint(p) {
+  if (p.mode !== 'address' || !p.text) return null;
+  if (isNum(p.lat)) return { lat: p.lat, lng: p.lng };
+  const hit = await geo.geocode(p.text, mainCity());
+  if (hit) Object.assign(p, { lat: hit.lat, lng: hit.lng });
+  return hit;
+}
+
+async function order() {
+  if (work) return;
+  step('בודק את התחנות', 4);
+  try {
+    await geo.loadStops().catch(() => {});
+    const missing = todo().filter(s => !located(s));
+    let offline = false;
+    for (const [i, s] of missing.entries()) {
+      step(`מאתר כתובת ${i + 1} מתוך ${missing.length}`, 6 + 54 * i / missing.length);
+      await locate(s).catch(() => { offline = true; });
+    }
+    step('בודק מאיפה יוצאים', 62);
+    let start = null, end = null;
+    if (S.start.mode === 'gps' || S.driving) start = await position().catch(() => { toast('אין גישה למיקום, אז המסלול מתחיל בתחנה הראשונה'); return null; });
+    else {
+      start = await placePoint(S.start).catch(() => null);
+      if (!start) toast('כתובת היציאה לא נמצאה');
+    }
+    if (S.end.mode === 'return') end = S.driving ? S.route?.start || start : start;
+    else if (S.end.mode === 'address') { end = await placePoint(S.end).catch(() => null); if (!end) toast('כתובת הסיום לא נמצאה'); }
+
+    const ok = todo().filter(located), lost = todo().filter(s => !located(s)), past = S.stops.filter(s => s.status !== 'todo');
+    if (!ok.length) { toast(offline ? 'אין חיבור לאינטרנט. נסה שוב כשיש קליטה' : 'לא נמצאו כתובות. לחץ על תחנה כדי לתקן'); return; }
+    step('בודק זמני נסיעה', 72);
+    const pts = [...(start ? [start] : []), ...ok, ...(end ? [end] : [])];
+    const { cost } = await geo.timeMatrix(pts);
+    step('מחפש את הסדר המהיר', 88);
+    await new Promise(r => setTimeout(r, 60));
+    const seq = solve(cost, { start: start ? 0 : null, end: end ? pts.length - 1 : null });
+    const sorted = seq.map(i => pts[i]).filter(p => ok.includes(p));
+    S.stops = [...past, ...sorted, ...lost];
+    const origin = S.driving ? S.route?.start || start : start;
+    await measure(start, end, origin);
+    S.ordered = true;
+    if (lost.length) toast(offline ? 'חלק מהכתובות לא נבדקו כי אין חיבור' : lost.length === 1 ? 'תחנה אחת לא נמצאה והועברה לסוף' : `${lost.length} תחנות לא נמצאו והועברו לסוף`);
+  } catch (e) {
+    console.error(e);
+    toast('משהו השתבש. נסה שוב');
+  } finally {
+    work = null; save(); flip(render);
+  }
+}
+
+async function locate(s) {
+  const known = s.code && geo.findByCode(s.code);
+  if (known) return Object.assign(s, { lat: known.lat, lng: known.lng, approx: false, city: known.city, addr: s.addr || known.street, name: s.name || known.name });
+  const text = s.addr || s.name;
+  if (!text) return s;
+  const hit = await geo.geocode(text, s.city || mainCity());
+  if (hit) Object.assign(s, { lat: hit.lat, lng: hit.lng, approx: hit.approx, city: s.city || hit.city });
+  return s;
+}
+
+let measuring = 0;
+async function measure(start = S.route?.from, end = S.route?.end, origin = S.route?.start) {
+  const run = ++measuring, stops = todo().filter(located);
+  const pts = [...(start ? [start] : []), ...stops, ...(end ? [end] : [])];
+  const r = await geo.roadRoute(pts);
+  if (run !== measuring) return;
+  const off = start ? 0 : -1;
+  stops.forEach((s, i) => { s.leg = r.legs[i + off] || null; });
+  const pin = p => p ? { lat: p.lat, lng: p.lng } : null;
+  S.route = { from: pin(start), start: pin(origin), end: pin(end), line: r.line, real: r.real, endLeg: end ? r.legs[r.legs.length - 1] : null };
+}
+/** After a manual change to an ordered route: keep the order, refresh times and the line. */
+async function remeasure() {
+  save(); render();
+  if (!S.ordered) return;
+  await measure(); save(); render();
+}
+
+/* ---------- screens ---------- */
+let map = null, mapFull = false, drawn = '';
+const mapWrap = h('div', { class: 'map-wrap' }, h('div', { class: 'map', dir: 'ltr' }), h('button', { class: 'icon-btn map-btn', 'aria-label': 'הגדלת המפה', onclick: () => { mapFull = !mapFull; mapWrap.classList.toggle('full', mapFull); $('button.map-btn', mapWrap).replaceChildren(icon(mapFull ? 'x' : 'big')); map?.invalidateSize(); fit(); } }, icon('big')));
+let layer = null, bounds = null;
+const fit = () => bounds && map.fitBounds(bounds, { padding: mapFull ? [50, 90] : [26, 26], maxZoom: 16, animate: false });
+
+function drawMap() {
+  if (!window.L || !mapWrap.isConnected) return;
+  const L = window.L;
+  if (!map) {
+    map = L.map($('.map', mapWrap), { zoomControl: false }).setView([32, 35], 8);
+    map.attributionControl.setPrefix(false);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+    layer = L.layerGroup().addTo(map);
+  }
+  map.invalidateSize();
+  const sig = JSON.stringify([S.route, S.stops.map(s => [s.id, s.status, s.lat])]);
+  if (sig === drawn) return;
+  drawn = sig;
+  layer.clearLayers();
+  const line = S.route?.line || [], pins = [];
+  if (line.length > 1) {
+    L.polyline(line, { color: '#fff', weight: 9, opacity: .95 }).addTo(layer);
+    const top = L.polyline(line, { color: '#2348ff', weight: 5, className: 'road-line' }).addTo(layer);
+    top.getElement()?.setAttribute('pathLength', 1);
+  }
+  const pin = (p, text, cls = '') => { pins.push([p.lat, p.lng]); return L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', iconSize: [28, 28], html: h('div', { class: 'pin num ' + cls }, text) }) }).addTo(layer); };
+  if (S.route?.start) pin(S.route.start, '●', 'edge');
+  if (S.route?.end && S.end.mode === 'address') pin(S.route.end, '■', 'edge');
+  S.stops.forEach((s, i) => located(s) && pin(s, i + 1, s.status === 'done' ? 'done' : '').on('click', () => stopSheet(s)));
+  bounds = pins.length ? L.latLngBounds([...pins, ...line]) : null;
+  fit();
+}
+
+function render() {
+  applyTheme();
+  const app = $('#app'), y = scrollY, n = S.stops.length, plan = S.ordered && !work ? schedule() : null;
+  const kids = [h('header', { class: 'top' },
+    h('h1', { class: 'brand' }, h('img', { src: 'icons/icon-192.png', alt: '' }), 'זריז'),
+    h('button', { class: 'icon-btn', 'aria-label': 'מסלולים שמורים', onclick: savedSheet }, icon('star')),
+    h('button', { class: 'icon-btn', 'aria-label': 'הגדרות', onclick: settingsSheet }, icon('gear')))];
+  if (!n) kids.push(empty());
+  else {
+    if (S.ordered && S.route) {
+      kids.push(mapWrap);
+      if (plan && todo().length) kids.push(h('div', { class: 'totals num' },
+        h('div', {}, h('b', {}, duration(plan.sec)), h('span', {}, 'סך הכול')), h('div', {}, h('b', {}, plan.km.toFixed(1)), h('span', {}, 'ק״מ')), h('div', {}, h('b', {}, clock(plan.finish)), h('span', {}, 'סיום משוער')),
+        !S.route.real && h('span', { class: 'note' }, 'אין כרגע נתוני כבישים, לכן הזמנים הם הערכה גסה')));
+    }
+    kids.push(tripCard(), listHead(), stopList(plan));
+    kids.push(dock());
+  }
+  app.replaceChildren(...kids);
+  if (work) step(work.label, work.pct);
+  const open = $('.drive'); open?.remove();
+  if (S.driving && n) { const v = driveView(); if (!open) v.classList.add('enter'); document.body.append(v); }
+  scrollTo(0, y);
+  drawMap();
+}
+
+const SCENE = `<path d="M0 118h320" stroke="var(--night)" stroke-width="34"/><path class="lane" d="M320 118H0" stroke="var(--lane)" stroke-width="3"/>
+<g fill="var(--fill)"><rect x="20" y="42" width="46" height="59" rx="4"/><rect x="72" y="62" width="34" height="39" rx="4"/><rect x="214" y="30" width="38" height="71" rx="4"/><rect x="258" y="56" width="48" height="45" rx="4"/></g>
+<g><path d="M56 101V60" stroke="var(--soft)" stroke-width="4"/><rect x="40" y="34" width="32" height="32" rx="9" fill="var(--sign)"/><text x="56" y="56" text-anchor="middle" font-weight="700" font-size="17" fill="#fff">2</text></g>
+<g><path d="M236 101V46" stroke="var(--soft)" stroke-width="4"/><rect x="220" y="20" width="32" height="32" rx="9" fill="var(--sign)"/><text x="236" y="42" text-anchor="middle" font-weight="700" font-size="17" fill="#fff">1</text></g>
+<g class="bob"><g transform="translate(118 78) scale(1.8)">${CAR}</g></g>`;
+const empty = () => h('section', { class: 'empty' }, svg(SCENE, 'class="scene" viewBox="0 0 320 140"'),
+  h('h2', {}, 'לאן נוסעים היום?'), h('p', {}, 'מדביקים רשימת תחנות או כתובות, ומקבלים את סדר הנסיעה המהיר.'),
+  h('button', { class: 'btn main', onclick: pasteList }, icon('paste'), 'הדבקת רשימה'), h('button', { class: 'btn', onclick: () => addSheet() }, icon('plus'), 'הוספת תחנה אחת'));
+
+function tripCard() {
+  const row = (ic, small, text, fn) => h('button', { onclick: fn }, icon(ic), h('span', {}, h('small', {}, small), h('b', {}, text)), icon('more'));
+  return h('section', { class: 'trip' + (S.ordered ? ' slim' : '') },
+    row(S.start.mode === 'gps' ? 'me' : 'nav', 'יציאה', S.start.mode === 'gps' ? 'המיקום שלי' : S.start.text, () => pointSheet('start')),
+    row('flag', 'סיום', S.end.mode === 'any' ? 'הכי מהיר' : S.end.mode === 'return' ? 'חזרה לנקודת היציאה' : S.end.text, () => pointSheet('end')),
+    row('clock', 'שעת יציאה', S.settings.depart || 'עכשיו', departSheet));
+}
+
+const listHead = () => h('div', { class: 'list-head' }, h('h2', {}, S.stops.length === 1 ? 'תחנה אחת' : `${S.stops.length} תחנות`),
+  h('button', { class: 'text-btn', onclick: saveRoute }, 'שמירה'), S.ordered && todo().length > 0 && h('button', { class: 'text-btn', onclick: shareSheet }, 'עוד'),
+  h('button', { class: 'text-btn bad', onclick: () => { const old = S; S = { ...S, stops: [], ordered: false, route: null, driving: false }; save(); render(); toast('הרשימה נמחקה', 'ביטול', () => { S = { ...S, stops: old.stops, ordered: old.ordered, route: old.route }; save(); render(); }); } }, 'ניקוי'));
+
+function stopList(plan) {
+  return h('ol', { class: 'stops' + (S.ordered ? ' ordered' : '') }, S.stops.map((s, i) => {
+    const lost = !located(s) && S.ordered, sub = lost ? 'לא נמצאה במפה, לחץ לתיקון' : [s.addr !== s.name && s.addr, s.city && !s.name.includes(s.city) && s.city, s.approx && 'מיקום משוער'].filter(Boolean).join(' · ') || (located(s) ? '' : 'המיקום ייבדק בסידור');
+    return h('li', { class: `stop ${s.status} ${lost ? 'lost' : ''}`, 'data-id': s.id },
+      h('button', { class: 'body', onclick: () => stopSheet(s) }, h('span', { class: 'badge num' }, s.status === 'done' ? icon('check') : lost ? '!' : i + 1),
+        h('span', { class: 'txt' }, h('b', {}, s.name || s.addr || s.code), sub && h('small', {}, sub)),
+        plan?.eta[s.id] && h('span', { class: 'eta num' }, clock(plan.eta[s.id]))),
+      S.stops.length > 1 && h('span', { class: 'grip', onpointerdown: e => drag(e, s) }, icon('grip')));
+  }));
+}
+
+function dock() {
+  if (work) return h('div', { class: 'dock' }, h('div', { class: 'working', role: 'status' }, h('b', {}, work.label), h('div', { class: 'road' }), car()));
+  const left = todo().length;
+  return h('div', { class: 'dock' }, h('button', { class: 'btn square', 'aria-label': 'הוספת תחנות', onclick: () => addSheet() }, icon('plus')),
+    !left ? h('button', { class: 'btn main', onclick: () => { S.stops.forEach(s => s.status = 'todo'); S.ordered = false; S.route = null; save(); render(); } }, icon('loop'), 'התחלה מחדש')
+      : S.ordered ? h('button', { class: 'btn main', onclick: () => { S.driving = true; save(); render(); } }, icon('nav'), S.stops.length > left ? 'ממשיכים בדרך' : 'יוצאים לדרך')
+        : h('button', { class: 'btn main', onclick: order }, icon('loop'), 'סידור המסלול'));
+}
+
+/** Runs a change and slides every stop from its old place to its new one. */
+function flip(change) {
+  const at = () => new Map([...document.querySelectorAll('.stop')].map(e => [e.dataset.id, e.getBoundingClientRect().top + scrollY]));
+  const before = at(); change();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const base = $('.stops')?.getBoundingClientRect().top + scrollY || 0, firstBefore = Math.min(...before.values());
+  document.querySelectorAll('.stop').forEach((e, i) => {
+    const was = before.get(e.dataset.id); if (was == null) return;
+    const dy = (was - firstBefore) - (e.getBoundingClientRect().top + scrollY - base);
+    if (dy) e.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 650, delay: Math.min(i * 25, 300), easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' });
+  });
+}
+
+function drag(e, s) {
+  e.preventDefault();
+  const li = e.target.closest('.stop'), ol = li.parentElement, all = [...ol.children], from = all.indexOf(li);
+  const size = li.offsetHeight, startY = e.clientY + scrollY;
+  let to = from, y = e.clientY, on = true;
+  li.classList.add('drag'); ol.classList.add('dragging');
+  li.setPointerCapture(e.pointerId);
+  const place = () => {
+    const dy = y + scrollY - startY;
+    li.style.transform = `translateY(${dy}px) scale(1.02)`;
+    to = Math.max(0, Math.min(all.length - 1, from + Math.round(dy / size)));
+    all.forEach((x, i) => { if (x !== li) x.style.transform = i > from && i <= to ? `translateY(${-size}px)` : i < from && i >= to ? `translateY(${size}px)` : ''; });
+  };
+  const loop = () => { if (!on) return; const d = y < 110 ? -8 : y > innerHeight - 150 ? 8 : 0; if (d) { scrollBy(0, d); place(); } requestAnimationFrame(loop); };
+  const move = ev => { y = ev.clientY; place(); };
+  const drop = ev => {
+    on = false; li.removeEventListener('pointermove', move); li.removeEventListener('pointerup', drop); li.removeEventListener('pointercancel', drop);
+    if (ev.type === 'pointercancel' || to === from) return render();
+    S.stops.splice(to, 0, S.stops.splice(S.stops.indexOf(s), 1)[0]);
+    remeasure();
+  };
+  li.addEventListener('pointermove', move); li.addEventListener('pointerup', drop); li.addEventListener('pointercancel', drop);
+  requestAnimationFrame(loop);
+}
+
+/* ---------- driving ---------- */
+const APPS = { waze: 'Waze', google: 'Google Maps', apple: 'מפות Apple' };
+function driveView() {
+  const left = todo(), s = left[0], total = S.stops.length, gone = total - left.length, plan = schedule(), pct = gone / total * 100;
+  const leave = () => { S.driving = false; save(); render(); };
+  const top = h('header', { class: 'top' }, h('button', { class: 'icon-btn', 'aria-label': 'חזרה לרשימה', onclick: leave }, icon('back')), h('b', { class: 'num', style: 'margin-inline-end:auto' }, s ? `${gone + 1} מתוך ${total}` : ''),
+    left.length > 1 && h('button', { class: 'text-btn', onclick: async () => { toast('מסדר מחדש מהמיקום שלך'); await order(); } }, 'סידור מכאן'));
+  const track = h('div', { class: 'track' }, h('i', { style: `width:${pct}%` }), (() => { const c = car(); c.style.right = `calc((100% - 44px) * ${pct / 100})`; return c; })());
+  if (!s) {
+    const done = S.stops.filter(x => x.status === 'done').length, skipped = total - done;
+    return h('main', { class: 'drive' }, h('div', { class: 'drive-in' }, top, h('div', { class: 'finish' }, h('div', { class: 'tick' }, icon('check')), h('h2', {}, 'סיימת!'),
+      h('p', {}, done === 1 ? 'תחנה אחת בוצעה' : `${done} תחנות בוצעו`, skipped ? (skipped === 1 ? ', אחת דולגה' : `, ${skipped} דולגו`) : ''), skipped > 0 && h('button', { class: 'btn main', style: 'margin-bottom:10px', onclick: () => { S.stops.forEach(x => { if (x.status === 'skipped') x.status = 'todo'; }); save(); render(); } }, 'חזרה לתחנות שדולגו'), h('button', { class: 'btn', onclick: leave }, 'חזרה לרשימה'))));
+  }
+  const mark = status => {
+    if (card.classList.contains('leave')) return;
+    card.classList.add('leave');
+    setTimeout(() => {
+      s.status = status; save(); render();
+      toast(status === 'done' ? 'סומן כבוצע' : 'התחנה דולגה', 'ביטול', () => { s.status = 'todo'; save(); render(); });
+    }, 200);
+  };
+  const links = navLinks(s), main = APPS[S.settings.nav] ? S.settings.nav : 'waze', out = { target: '_blank', rel: 'noopener' };
+  const card = h('section', { class: 'now' }, h('div', { class: 'meta' }, h('span', { class: 'badge num', style: 'box-shadow:none' }, S.stops.indexOf(s) + 1), h('span', { class: 'num' }, s.code && `תחנה ${s.code}`)),
+    h('h2', {}, s.name || s.addr), h('p', { class: 'addr' }, [s.addr !== s.name && s.addr, s.city].filter(Boolean).join(', ')), s.note && h('p', { class: 'memo' }, s.note),
+    s.approx && h('p', { class: 'memo' }, 'המיקום משוער, לכן הניווט ייפתח לפי הכתובת'),
+    h('a', { class: 'btn main', href: links[main], ...out }, icon('nav'), `ניווט ב-${APPS[main]}`.replace('ב-מפות', 'במפות')),
+    h('div', { class: 'row' }, Object.keys(APPS).filter(k => k !== main).map(k => h('a', { class: 'btn', href: links[k], ...out }, APPS[k])), s.phone && h('a', { class: 'btn', href: 'tel:' + s.phone, 'aria-label': 'חיוג' }, icon('phone'))));
+  return h('main', { class: 'drive' }, h('div', { class: 'drive-in' }, top, track, card,
+    h('div', { class: 'row act' }, h('button', { class: 'btn go', onclick: () => mark('done') }, icon('check'), 'בוצע'), h('button', { class: 'btn', onclick: () => mark('skipped') }, 'דילוג')),
+    h('section', { class: 'after' }, h('h3', { class: 'num' }, left.length > 1 ? `בהמשך · סיום משוער ${clock(plan.finish)}` : 'זו התחנה האחרונה'),
+      h('ol', {}, left.slice(1, 4).map(x => h('li', {}, h('span', { class: 'badge num' }, S.stops.indexOf(x) + 1), h('span', {}, x.name || x.addr)))))));
+}
+
+/* ---------- sheets ---------- */
+function sheet(title, body, { tall } = {}) {
+  const d = h('dialog', { class: tall ? 'tall' : '', 'aria-label': title }), close = () => new Promise(done => { d.classList.add('closing'); setTimeout(() => { document.body.append($('#toasts')); d.close(); d.remove(); done(); }, 170); });
+  d.append(h('div', { class: 'sheet' }, h('header', {}, h('h2', {}, title), h('button', { class: 'icon-btn', 'aria-label': 'סגירה', onclick: close }, icon('x'))), ...body(close)));
+  d.addEventListener('click', e => e.target === d && close());
+  d.addEventListener('cancel', e => { e.preventDefault(); close(); });
+  document.body.append(d); d.showModal();
+  return d;
+}
+function seg(options, value, pick) {
+  const el = h('div', { class: 'seg' }, Object.entries(options).map(([k, t]) => h('button', { 'aria-pressed': String(k === value), onclick: e => { for (const b of el.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); pick(k); } }, t)));
+  return el;
+}
+const field = (label, input) => h('label', { class: 'field' }, h('span', {}, label), input);
+function cityInput(value, oninput) {
+  const id = 'c' + uid();
+  return h('div', {}, h('input', { class: 'input', list: id, value, placeholder: 'למשל: חיפה', autocomplete: 'off', oninput }), h('datalist', { id }, geo.cityNames().slice(0, 300).map(c => h('option', { value: c }))));
+}
+
+async function pasteList() {
+  let text = '';
+  try { text = await navigator.clipboard.readText(); } catch {}
+  pasteSheet(text);
+}
+
+function pasteSheet(text = '') {
+  geo.loadStops().then(() => refresh()).catch(() => toast('רשימת התחנות לא נטענה. בדוק חיבור לאינטרנט'));
+  let mode = 'replace', date = '', items = [], city = mainCity() || '';
+  const area = h('textarea', { class: 'input', placeholder: 'הדבק כאן רשימת תחנות מהמערכת,\nאו כתובות: כל כתובת בשורה', value: text, oninput: () => refresh() });
+  const found = h('div', { class: 'found', role: 'status' }), extra = h('div', { class: 'field' });
+  const go = h('button', { class: 'btn main' }, '');
+  let extraKind = null;
+  const chosen = () => items.filter(i => !date || i.date === date);
+  function refresh() {
+    items = parseList(area.value);
+    const dates = [...new Set(items.map(i => i.date).filter(Boolean))];
+    if (!dates.includes(date)) date = '';
+    const noCity = items.some(i => !i.code && !geo.splitAddress(i.addr, '').city);
+    const kind = dates.length > 1 ? 'd' + dates : noCity ? 'c' : '';
+    if (kind !== extraKind) {
+      extraKind = kind;
+      extra.replaceChildren(...(kind[0] === 'd' ? [h('span', {}, 'ברשימה יש כמה תאריכים. איזה להוסיף?'), seg({ '': 'הכול', ...Object.fromEntries(dates.slice(0, 4).map(d => [d, d.slice(0, 5)])) }, date, v => { date = v; count(); })]
+        : kind === 'c' ? [h('span', {}, 'באיזו עיר הכתובות?'), cityInput(city, e => { city = cleanLine(e.target.value); })] : []));
+      extra.hidden = !kind;
+    }
+    count();
+  }
+  function count() {
+    const c = chosen(), n = c.length, known = c.filter(i => i.code && geo.findByCode(i.code)).length;
+    found.className = 'found' + (n ? '' : ' none');
+    found.replaceChildren(...(n ? [icon('check'), (n === 1 ? 'זוהתה תחנה אחת' : `זוהו ${n} תחנות`) + (known ? `, ${known === n ? 'כולן' : known} עם מיקום מדויק` : '')] : [area.value.trim() ? 'לא זוהו תחנות בטקסט' : 'התחנות יזוהו לבד אחרי ההדבקה']));
+    go.disabled = !n; go.textContent = n > 1 ? `הוספת ${n} תחנות` : 'הוספה';
+  }
+  const d = sheet('הדבקת רשימה', close => {
+    go.onclick = async () => {
+      const add = chosen().map(i => {
+        const k = i.code && geo.findByCode(i.code);
+        if (k) return fromStop(k, { phone: i.phone || '' });
+        const a = i.addr ? geo.splitAddress(i.addr, city) : { city: '' };
+        return newStop({ name: i.name || `תחנה ${i.code}`, addr: i.addr, code: i.code, city: a.city, phone: i.phone || '' });
+      });
+      if (city && extraKind === 'c') S.settings.city = city;
+      // Unknown stop numbers most likely belong to the same city as the rest of the list
+      const tally = {}; add.forEach(s => { if (s.city) tally[s.city] = (tally[s.city] || 0) + 1; });
+      const guess = Object.entries(tally).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+      add.forEach(s => { s.city ||= guess; });
+      if (mode === 'replace') { S.stops = add; S.driving = false; } else {
+        const have = new Set(S.stops.filter(s => s.status === 'todo').map(s => s.code || s.addr + '|' + s.phone));
+        S.stops.push(...add.filter(s => !have.has(s.code || s.addr + '|' + s.phone)));
+      }
+      S.ordered = false; S.route = null; save();
+      await close(); render(); scrollTo(0, 0);
+    };
+    return [area, found, extra, S.stops.length > 0 && seg({ replace: 'במקום הרשימה הקיימת', add: 'בנוסף אליה' }, mode, v => { mode = v; }), go].filter(Boolean);
+  });
+  refresh();
+  if (!text) $('textarea', d).focus();
+}
+
+/** Search for a bus stop or a free address; calls pick() with the choice. */
+function searchBox(pick, placeholder) {
+  const list = h('ul', { class: 'results' });
+  const input = h('input', { class: 'input', type: 'search', placeholder, autocomplete: 'off', enterkeyhint: 'done', oninput: show, onkeydown: e => { if (e.key === 'Enter' && cleanLine(input.value)) { const c = /^\d{4,6}$/.test(input.value.trim()) && geo.findByCode(input.value.trim()); pick(c ? { stop: c } : { text: cleanLine(input.value) }); } } });
+  function show() {
+    const q = cleanLine(input.value), rows = geo.searchStops(q, mainCity());
+    const row = (ic, b, small, fn) => h('li', {}, h('button', { onclick: fn }, ic, h('span', {}, h('b', {}, b), h('small', {}, small))));
+    list.replaceChildren(...(q && !/^\d+$/.test(q) ? [row(icon('nav'), q, 'שימוש ככתובת', () => pick({ text: q }))] : []), ...rows.map(s => row(icon('flag'), s.name, `תחנה ${s.code} · ${[s.street, s.city].filter(Boolean).join(', ')}`, () => pick({ stop: s }))));
+  }
+  geo.loadStops().then(show).catch(() => {});
+  return { input, list };
+}
+
+function addSheet() {
+  const box = searchBox(r => {
+    if (r.stop) S.stops.push(fromStop(r.stop)); else { const a = geo.splitAddress(r.text, mainCity()); S.stops.push(newStop({ name: r.text, addr: r.text, city: a.city })); }
+    S.ordered = false; S.route = null; save(); render();
+    toast(`נוספה: ${r.stop?.name || r.text}`); box.input.value = ''; box.list.replaceChildren(); box.input.focus();
+  }, 'כתובת, שם תחנה או מספר תחנה');
+  sheet('הוספת תחנות', close => [box.input, h('button', { class: 'btn', onclick: async () => { await close(); pasteList(); } }, icon('paste'), 'הדבקת רשימה שלמה'), box.list], { tall: true });
+  box.input.focus();
+}
+
+function pointSheet(which) {
+  sheet(which === 'start' ? 'מאיפה יוצאים?' : 'איפה מסיימים?', close => {
+    const set = async v => { S[which] = v; if (S.stops.some(s => s.status !== 'todo') || S.ordered) { S.ordered = false; S.route = null; } save(); await close(); render(); };
+    const box = searchBox(r => set(r.stop ? { mode: 'address', text: `${r.stop.name}, ${r.stop.city}`, lat: r.stop.lat, lng: r.stop.lng } : { mode: 'address', text: r.text }), 'או כתובת אחרת');
+    const opts = which === 'start' ? [['me', 'המיקום שלי', { mode: 'gps' }]] : [['loop', 'איפה שהכי מהיר', { mode: 'any' }], ['back', 'חזרה לנקודת היציאה', { mode: 'return' }]];
+    return [...opts.map(([ic, t, v]) => h('button', { class: 'btn' + (S[which].mode === v.mode ? ' main' : ''), onclick: () => set(v) }, icon(ic), t)), box.input, box.list];
+  }, { tall: true });
+}
+
+function departSheet() {
+  sheet('מתי יוצאים?', close => {
+    const t = h('input', { class: 'input num', type: 'time', value: S.settings.depart || clock(Date.now()) });
+    const set = async v => { S.settings.depart = v; save(); await close(); render(); };
+    return [field('שעת יציאה', t), h('p', { class: 'hint' }, 'השעה משפיעה על זמני ההגעה המשוערים, לפי עומס רגיל באותן שעות.'), h('div', { class: 'row' }, h('button', { class: 'btn main', onclick: () => set(t.value) }, 'שמירה'), h('button', { class: 'btn', onclick: () => set('') }, 'עכשיו'))];
+  });
+}
+
+function stopSheet(s) {
+  if (work) return;
+  sheet(s.name || s.addr || 'תחנה', close => {
+    const links = navLinks(s), out = { target: '_blank', rel: 'noopener' };
+    const name = h('input', { class: 'input', value: s.name }), phone = h('input', { class: 'input', type: 'tel', value: s.phone, dir: 'ltr' }), note = h('textarea', { class: 'input short', value: s.note, placeholder: 'קוד לבניין, קומה, הערה…' });
+    const addr = h('input', { class: 'input', value: s.addr, placeholder: 'רחוב ומספר, עיר' });
+    const i = S.stops.indexOf(s);
+    const move = async by => { await close(); S.stops.splice(i, 1); S.stops.splice(i + by, 0, s); remeasure(); };
+    return [
+      h('div', { class: 'row' }, Object.keys(APPS).map(k => h('a', { class: 'btn', style: 'font-size:15px;padding:0 8px', href: links[k], ...out }, APPS[k]))),
+      s.status !== 'todo' && h('button', { class: 'btn', onclick: async () => { s.status = 'todo'; await close(); remeasure(); } }, icon('loop'), 'החזרה לרשימת הביצוע'),
+      field('שם', name), field('כתובת', addr), field('טלפון', phone), field('הערה', note),
+      h('button', { class: 'btn main', onclick: async () => {
+        const a = cleanLine(addr.value), moved = a !== s.addr;
+        Object.assign(s, { name: cleanLine(name.value) || a || s.name, phone: phone.value.replace(/[^\d+*#]/g, ''), note: note.value.trim() });
+        if (moved) { Object.assign(s, { addr: a, city: geo.splitAddress(a, s.city).city, code: '', lat: null, lng: null, approx: false }); S.ordered = false; S.route = null; }
+        save(); await close(); render();
+      } }, 'שמירה'),
+      S.stops.length > 1 && h('div', { class: 'row' }, h('button', { class: 'btn', disabled: i === 0, onclick: () => move(-1) }, 'הקדמה'), h('button', { class: 'btn', disabled: i === S.stops.length - 1, onclick: () => move(1) }, 'דחייה')),
+      h('button', { class: 'btn bad', onclick: async () => { await close(); S.stops.splice(S.stops.indexOf(s), 1); if (!S.stops.length) { S.ordered = false; S.route = null; S.driving = false; } remeasure(); toast('התחנה נמחקה', 'ביטול', () => { S.stops.splice(Math.min(i, S.stops.length), 0, s); remeasure(); }); } }, icon('trash'), 'מחיקה'),
+    ].filter(Boolean);
+  });
+}
+
+function shareSheet() {
+  sheet('עוד אפשרויות', close => [
+    h('button', { class: 'btn', onclick: async () => { const t = S.stops.map((s, i) => `${i + 1}. ${[s.name, s.addr !== s.name && s.addr, s.city && !s.name.includes(s.city) && s.city].filter(Boolean).join(', ')}`).join('\n'); try { await navigator.clipboard.writeText(t); toast('הרשימה הועתקה'); } catch { toast('ההעתקה לא הצליחה'); } close(); } }, icon('paste'), 'העתקת הרשימה המסודרת'),
+    h('button', { class: 'btn', onclick: async () => { await close(); order(); } }, icon('loop'), 'סידור מחדש'),
+    h('p', { class: 'hint' }, 'כל המסלול ב-Google Maps. אפשר עד 10 תחנות בכל קישור:'),
+    ...googleParts(todo().filter(located)).map(p => h('a', { class: 'btn', href: p.url, target: '_blank', rel: 'noopener' }, p.from === p.to ? `תחנה ${p.from}` : `תחנות ${p.from} עד ${p.to}`)),
+  ]);
+}
+
+function saveRoute() {
+  sheet('שמירת המסלול', close => {
+    const name = h('input', { class: 'input', value: `${mainCity() || 'מסלול'} ${new Date().toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric' })}` });
+    return [field('שם המסלול', name), h('button', { class: 'btn main', onclick: () => {
+      S.saved.unshift({ id: uid(), name: cleanLine(name.value) || 'מסלול', at: Date.now(), start: { ...S.start }, end: { ...S.end }, stops: S.stops.map(s => ({ ...s, status: 'todo', leg: null })) });
+      save(); close(); toast('המסלול נשמר');
+    } }, 'שמירה')];
+  });
+}
+
+function savedSheet() {
+  sheet('מסלולים שמורים', close => {
+    const list = h('div'), keep = h('button', { class: 'btn', onclick: backup }, 'גיבוי לקובץ');
+    const draw = () => { keep.disabled = !S.saved.length; list.replaceChildren(...(S.saved.length ? S.saved.map(r => h('div', { class: 'saved' },
+      h('button', { onclick: async () => { S.stops = r.stops.map(s => newStop({ ...s, id: uid(), status: 'todo', leg: null })); S.start = { ...r.start }; S.end = { ...r.end }; S.ordered = false; S.route = null; S.driving = false; save(); await close(); render(); scrollTo(0, 0); toast(`נטען: ${r.name}`); } }, h('b', {}, r.name), h('small', {}, `${r.stops.length === 1 ? 'תחנה אחת' : r.stops.length + ' תחנות'} · ${new Date(r.at).toLocaleDateString('he-IL')}`)),
+      h('button', { class: 'icon-btn', 'aria-label': `מחיקת ${r.name}`, onclick: () => { const i = S.saved.indexOf(r); S.saved.splice(i, 1); save(); draw(); toast('המסלול נמחק', 'ביטול', () => { S.saved.splice(i, 0, r); save(); draw(); }); } }, icon('trash'))))
+      : [h('p', { class: 'hint' }, 'עוד אין מסלולים שמורים. אפשר לשמור מסלול מהרשימה, או לייבא קובץ מהאפליקציה הישנה.')])); };
+    draw();
+    const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async () => { try { const n = importRoutes(JSON.parse(await file.files[0].text())); save(); draw(); toast(!n ? 'המסלולים האלה כבר שמורים' : n === 1 ? 'יובא מסלול אחד' : `יובאו ${n} מסלולים`); } catch { toast('הקובץ לא מתאים'); } file.value = ''; } });
+    return [list, file, h('div', { class: 'row' }, keep, h('button', { class: 'btn', onclick: () => file.click() }, 'ייבוא מקובץ'))];
+  });
+}
+
+async function backup() {
+  const f = new File([JSON.stringify({ app: 'zariz', v: 1, saved: S.saved })], `zariz-${new Date().toISOString().slice(0, 10)}.json`, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [f] })) return navigator.share({ files: [f] }).catch(() => {});
+  const a = h('a', { href: URL.createObjectURL(f), download: f.name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/** Accepts this app's backup and the export file of the older app. */
+export function importRoutes(data) {
+  const str = v => typeof v === 'string' ? v.slice(0, 300) : '', at = p => isNum(p?.lat) && isNum(p?.lng) ? { lat: p.lat, lng: p.lng } : {};
+  const point = (p, modes, def) => modes.includes(p?.mode) ? { mode: p.mode, ...(p.mode === 'address' ? { text: str(p.text), ...at(p) } : {}) } : { mode: def };
+  const old = Array.isArray(data), rows = old ? data : data?.app === 'zariz' ? data.saved : null;
+  if (!Array.isArray(rows)) throw new Error('format');
+  const have = new Set(S.saved.map(r => r.id)), add = [];
+  for (const r of rows) {
+    let stops, start = { mode: 'gps' }, end = { mode: 'any' }; const city = str(r?.settings?.city);
+    if (!old) { stops = (r.stops || []).map(s => newStop({ name: str(s.name), addr: str(s.addr), city: str(s.city), code: str(s.code), phone: str(s.phone), note: str(s.note), approx: !!s.approx, ...at(s) })); start = point(r.start, ['gps', 'address'], 'gps'); end = point(r.end, ['any', 'return', 'address'], 'any'); }
+    else if (r.route?.length) {
+      const o = r.route.find(p => p.isOrigin && !p.isLive); if (o) start = { mode: 'address', text: str(o.name), ...at(o) };
+      stops = r.route.filter(p => !p.isOrigin).map(p => newStop({ name: str(p.name), addr: str(p.name), city, ...at(p) }));
+    } else stops = (r.stops || []).map(t => { const [name, addr, code] = str(t).split('||'); return newStop({ name, addr: addr || name, code: (code || '').replace(/\D/g, ''), city }); });
+    const id = str(r.id) || uid();
+    if (stops.length && !have.has(id)) { have.add(id); add.push({ id, name: str(r.name) || 'מסלול', at: isNum(r.at) ? r.at : Date.parse(r.savedAt) || Date.now(), start, end, stops }); }
+  }
+  S.saved.unshift(...add);
+  return add.length;
+}
+
+function settingsSheet() {
+  const set = (k, v) => { S.settings[k] = v; save(); render(); };
+  sheet('הגדרות', () => {
+    const mins = h('b', { class: 'num' }), show = () => { mins.textContent = `${S.settings.service} דק׳`; }; show();
+    const add = d => () => { set('service', Math.max(0, Math.min(60, S.settings.service + d))); show(); };
+    return [h('div', { class: 'field' }, h('span', {}, 'אפליקציית ניווט'), seg({ waze: 'Waze', google: 'Google', apple: 'Apple' }, S.settings.nav, v => set('nav', v))),
+      h('div', { class: 'setting' }, h('span', {}, 'זמן בכל תחנה'), h('div', { class: 'stepper' }, h('button', { onclick: add(-1), 'aria-label': 'פחות' }, '−'), mins, h('button', { onclick: add(1), 'aria-label': 'יותר' }, '+'))),
+      h('div', { class: 'field' }, h('span', {}, 'עיר קבועה, לכתובות בלי עיר'), cityInput(S.settings.city, e => { S.settings.city = cleanLine(e.target.value); save(); })),
+      h('div', { class: 'field' }, h('span', {}, 'מראה'), seg({ auto: 'לפי הטלפון', light: 'בהיר', dark: 'כהה' }, S.settings.theme, v => set('theme', v))),
+      h('p', { class: 'hint' }, 'הרשימות נשמרות רק בטלפון שלך. לחישוב המסלול נשלחים הכתובות והמיקומים לשירותי המפות OpenStreetMap ו-OSRM. טלפונים והערות לא נשלחים.', h('br'), geo.stopsDate() && `תחנות אוטובוס: משרד התחבורה, ${geo.stopsDate().split('-').reverse().join('.')}`)];
+  });
+}
+
+/* ---------- start ---------- */
+render();
+geo.loadStops().catch(() => {});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.ordered && !work && !$('dialog[open]') && !$('.dragging')) render(); });
+addEventListener('load', drawMap);
+navigator.storage?.persist?.().catch?.(() => {});
+if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
