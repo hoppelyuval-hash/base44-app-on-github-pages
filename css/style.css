@@ -149,6 +149,7 @@ dialog.menu[open] { animation: menu-in .34s var(--ease); } dialog.menu.closing {
 
 /* driving */
 .drive { position: fixed; inset: 0; z-index: 30; background: var(--bg); overflow-y: auto; }
+.drive.still .now { animation: none; }
 .drive.enter { animation: up .4s var(--ease); }
 .drive-in { max-width: 480px; margin: auto; min-height: 100%; padding: calc(env(safe-area-inset-top) + 10px) 16px calc(env(safe-area-inset-bottom) + 20px); display: flex; flex-direction: column; }
 @keyframes up { from { transform: translateY(30px); opacity: 0; } }
@@ -163,7 +164,7 @@ dialog.menu[open] { animation: menu-in .34s var(--ease); } dialog.menu.closing {
 .now h2 { font-size: 30px; line-height: 1.15; font-weight: 700; letter-spacing: -.6px; margin: 14px 0 4px; overflow-wrap: anywhere; }
 .now .addr { color: var(--soft); font-size: 17px; }
 .now .memo { background: var(--warn-soft); color: var(--warn); border-radius: 12px; padding: 10px 12px; margin-top: 12px; font-weight: 500; overflow-wrap: anywhere; }
-.now .arrive { display: flex; gap: 8px; margin-top: 12px; font-weight: 500; font-size: 15px; } .now .arrive .i { width: 20px; height: 20px; color: var(--sign); }
+.now .arrive { display: flex; gap: 8px; margin-top: 12px; font-weight: 500; font-size: 17px; } .now .arrive .i { width: 20px; height: 20px; color: var(--sign); }
 .after .memo { background: var(--warn-soft); color: var(--warn); border-radius: 12px; padding: 10px 12px; margin: 6px 0; font-size: 15px; }
 .now .btn.main { min-height: 68px; font-size: 20px; margin-top: 18px; }
 .now .row { margin-top: 10px; } .now .row .btn { min-height: 48px; font-size: 15px; }
@@ -173,9 +174,16 @@ dialog.menu[open] { animation: menu-in .34s var(--ease); } dialog.menu.closing {
 .after li .badge { width: 30px; height: 30px; border-radius: 9px; font-size: 14px; box-shadow: none; } .after li span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ticks { list-style: none; margin: 14px 0 0; padding: 0; }
 .tick-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 62px; text-align: start; border-bottom: 1px solid var(--line); }
-.tick-row .badge { box-shadow: none; } .tick-row .txt { flex: 1; min-width: 0; } .tick-row b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tick-row small { color: var(--soft); font-size: 14px; }
-.tick-row .box { width: 34px; height: 34px; border-radius: 11px; border: 2px solid var(--line); display: grid; place-items: center; } .tick-row.done .box { background: var(--go); border-color: var(--go); color: var(--bg); }
+.tick-row .badge { box-shadow: none; } .tick-row .txt { flex: 1; min-width: 0; } .tick-row b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tick-row small { display: block; color: var(--soft); font-size: 15px; }
+/* read at a glance, in the sun */
+.tick-row small.way { color: var(--ink); font-size: 16px; font-weight: 500; } .side { display: inline-block; margin-inline-start: 8px; font-weight: 700; white-space: nowrap; } .side .i { width: 18px; height: 18px; vertical-align: -3px; margin-inline-end: 4px; stroke-width: 2.6; color: var(--sign); } [data-theme=dark] .side .i { color: #a9b8ff; }
+.tick-row .box { flex: none; width: 36px; height: 36px; border-radius: 11px; border: 2.5px solid var(--soft); background: var(--card); display: grid; place-items: center; } .tick-row.done .box { background: var(--go); border-color: var(--go); color: var(--bg); }
 .tick-row.done b, .tick-row.skipped b { color: var(--soft); font-weight: 500; } .tick-row.done .badge, .tick-row.skipped .badge { background: var(--fill); color: var(--soft); }
+.skipped-tag { display: inline-block; margin-top: 3px; background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 1px 9px; font-weight: 700; } .restore { flex: none; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 12px; background: var(--fill); font-weight: 600; font-size: 15px; } .restore .i { width: 18px; height: 18px; }
+.fold { margin-top: 12px; padding: 0 4px; align-self: flex-start; } .fold + .ticks { margin-top: 0; }
+.ticks .next { background: var(--card); border: 2.5px solid var(--sign); border-radius: 22px; padding: 12px 14px 14px; margin: 4px 0 8px; } .next-label { color: var(--sign); font-weight: 700; font-size: 15px; } [data-theme=dark] .next-label { color: #a9b8ff; }
+.next .tick-row { border-bottom: 0; min-height: 84px; } .next .tick-row b { font-size: 21px; line-height: 1.25; font-weight: 700; white-space: normal; overflow-wrap: anywhere; } .next .tick-row small.way { font-size: 17px; margin-top: 3px; } .next .badge { background: var(--sign); color: #fff; }
+.next .box { width: 48px; height: 48px; border-radius: 15px; border-color: var(--go); } .next .skip { min-height: 48px; font-size: 16px; margin-top: 4px; }
 .switch { margin: 14px auto 0; }
 .finish { margin: auto; text-align: center; width: 100%; } .finish h2 { font-size: 34px; font-weight: 800; letter-spacing: -.8px; margin: 18px 0 6px; } .finish p { color: var(--soft); margin-bottom: 26px; }
 .finish .tick { width: 108px; height: 108px; border-radius: 32px; background: var(--go); color: var(--bg); display: grid; place-items: center; margin: auto; animation: pop .6s var(--ease); }
@@ -210,7 +218,7 @@ dialog.closing { animation: sheet .18s ease-in reverse forwards; }
 .hint { color: var(--soft); font-size: 14px; }
 
 #toasts { position: fixed; z-index: 100; bottom: calc(env(safe-area-inset-bottom) + 84px); inset-inline: 16px; display: grid; gap: 8px; justify-items: center; pointer-events: none; }
-#app:not(.on-route) ~ #toasts { bottom: calc(env(safe-area-inset-bottom) + 14px); }
+body:has(.drive) > #toasts, #app:not(.on-route) ~ #toasts { bottom: calc(env(safe-area-inset-bottom) + 14px); }
 #app.on-summary .report { max-height: none; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 14px; background: #101b4a; color: #fff; border-radius: 14px; padding: 12px 16px; font-weight: 500; font-size: 15px; box-shadow: 0 8px 24px #0004; animation: toast .35s var(--ease); max-width: 440px; }
 [data-theme=dark] .toast { background: #f0f3ff; color: #101b4a; }
